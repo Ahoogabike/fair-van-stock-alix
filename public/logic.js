@@ -1,0 +1,254 @@
+// Shared business logic: used by the browser app and by the Worker cron (alerts + digest).
+// Pure functions over the state object returned by GET /api/state.
+
+export const LANGS = ['EN', 'DE', 'FR', 'NL'];
+export const CATEGORIES = [
+  { id: 'bikes', name: 'Bikes & Technical' },
+  { id: 'stand', name: 'Stand & Branding' },
+  { id: 'marketing', name: 'Marketing & Sales' },
+  { id: 'tools', name: 'Stand Tools & Consumables' },
+];
+export const KIT_STATUS = [
+  { id: 'packed', label: 'Packed' },
+  { id: 'missing', label: 'Missing' },
+  { id: 'broken', label: 'Broken' },
+  { id: 'not_needed', label: 'N/A' },
+];
+export const CONTACTS = {
+  Julia: 'Julia (marketing ordering)',
+  Supply: 'Supply (bikes/technical)',
+  Mass: 'Mass (price lists, order forms)',
+  Alix: 'Alix (stand & branding)',
+};
+const MERCH = /\b(caps?|t-?shirts?|tee-?shirts?|sweaters?|sweatshirts?|hoodies?)\b/i;
+
+export const isMerch = (name) => MERCH.test(name || '');
+export const MERCH_NOTE = 'Dealer merch, keep at Brainlog.';
+
+export function setting(state, key, fallback) {
+  const v = state.settings?.[key];
+  if (v === undefined || v === null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isNaN(n) ? v : n;
+}
+
+export function todayISO(d = new Date()) {
+  return d.toISOString().slice(0, 10);
+}
+
+export function daysBetween(a, b) {
+  return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+}
+
+// { needed, min } for an item in a van. min null = needed but no minimum set yet.
+export function minFor(item, vanId) {
+  const ov = item.min_overrides || {};
+  const v = Object.prototype.hasOwnProperty.call(ov, vanId) ? ov[vanId] : item.min_default;
+  if (v === 0) return { needed: false, min: 0 };
+  return { needed: true, min: v === null || v === undefined ? null : Number(v) };
+}
+
+export function qtyAt(state, locId, itemId, lang = '') {
+  const r = state.stockIndex?.[`${locId}|${itemId}|${lang || ''}`];
+  return r ? Number(r.qty) : 0;
+}
+
+export function kitStatus(state, vanId, itemId) {
+  return state.kitIndex?.[`${vanId}|${itemId}`] || { status: 'not_packed' };
+}
+
+// Builds lookup indexes in place. Call after fetching state.
+export function indexState(state) {
+  state.stockIndex = {};
+  for (const r of state.stock || []) state.stockIndex[`${r.location_id}|${r.item_id}|${r.lang || ''}`] = r;
+  state.kitIndex = {};
+  for (const r of state.vanKit || []) state.kitIndex[`${r.van_id}|${r.item_id}`] = r;
+  state.loc = Object.fromEntries((state.locations || []).map((l) => [l.id, l]));
+  state.item = Object.fromEntries((state.items || []).map((i) => [i.id, i]));
+  state.fair = Object.fromEntries((state.fairs || []).map((f) => [f.id, f]));
+  state.vans = (state.locations || []).filter((l) => l.kind === 'van');
+  state.holders = (state.locations || []).filter((l) => l.kind === 'holder');
+  return state;
+}
+
+export const activeItems = (state) => (state.items || []).filter((i) => !i.archived);
+
+export function upcomingFairs(state, vanId, today = todayISO()) {
+  return (state.fairs || [])
+    .filter((f) => f.van_id === vanId && f.status !== 'cancelled' && f.end_date >= today)
+    .sort((a, b) => a.start_date.localeCompare(b.start_date));
+}
+
+export function nextFair(state, vanId, today = todayISO()) {
+  return upcomingFairs(state, vanId, today)[0] || null;
+}
+
+// Languages that matter for a by-language item in a van: the next fair's languages.
+export function langsFor(item, fair) {
+  if (!item.by_language) return [''];
+  return fair && fair.languages?.length ? fair.languages : [];
+}
+
+export function vanWeight(state, vanId) {
+  const bikeKg = setting(state, 'bike_weight_kg', 20);
+  const van = state.loc[vanId];
+  let kg = (van?.bikes || 0) * bikeKg;
+  for (const it of activeItems(state)) {
+    if (it.type === 'kit') {
+      const k = kitStatus(state, vanId, it.id);
+      if (k.status === 'packed') {
+        const n = k.count ?? minFor(it, vanId).min ?? 1;
+        kg += (it.weight_kg || 0) * n;
+      }
+    } else {
+      const rows = (state.stock || []).filter((r) => r.location_id === vanId && r.item_id === it.id);
+      for (const r of rows) kg += (it.weight_kg || 0) * Number(r.qty || 0);
+    }
+  }
+  return { kg: Math.round(kg), payload: van?.payload_kg || null, pct: van?.payload_kg ? kg / van.payload_kg : null };
+}
+
+const fmtQty = (item, n) => `${Math.round(n * 10) / 10} ${item.unit === 'box' ? (n === 1 ? 'box' : 'boxes') : ''}`.trim();
+const langTag = (l) => (l ? ` ${l}` : '');
+
+// Main reorder / alert engine. Returns sorted alerts (snoozed ones removed, listed in .snoozed).
+export function computeAlerts(state, today = todayISO()) {
+  const horizon = setting(state, 'horizon_days', 30);
+  const urgentDays = setting(state, 'urgent_days', 7);
+  const checkDays = setting(state, 'stock_check_days', 14);
+  const warnPct = setting(state, 'weight_warn_pct', 90) / 100;
+  const alerts = [];
+  const add = (a) => alerts.push(a);
+  const holders = state.holders;
+  const people = state.people || [];
+  const repOf = (locId) => people.find((p) => p.location_id === locId)?.name || state.loc[locId]?.name;
+  const holderLowSeen = new Set();
+
+  for (const van of state.vans) {
+    const fair = nextFair(state, van.id, today);
+    const days = fair ? daysBetween(today, fair.start_date) : null;
+    const inHorizon = fair && days <= horizon;
+    const urgent = fair && days <= urgentDays;
+    const sev = urgent ? 'red' : 'amber';
+    const home = van.home_holder_id;
+
+    if (inHorizon) {
+      for (const it of activeItems(state)) {
+        if (it.type !== 'consumable' || !it.tracked) continue;
+        const { needed, min } = minFor(it, van.id);
+        if (!needed || !min) continue;
+        for (const lang of langsFor(it, fair)) {
+          const have = qtyAt(state, van.id, it.id, lang);
+          const homeQty = home ? qtyAt(state, home, it.id, lang) : 0;
+          if (have < min) {
+            const short = min - have;
+            const base = { vanId: van.id, fairId: fair.id, itemId: it.id, lang, contact: it.contact, short };
+            const label = `${it.name}${langTag(lang)}`;
+            if (home && homeQty >= short) {
+              add({ ...base, key: `load:${van.id}:${it.id}:${lang}`, kind: 'load', severity: sev,
+                title: `Load ${fmtQty(it, short)} ${label} into ${van.name}`,
+                detail: `From ${state.loc[home].name} (has ${fmtQty(it, homeQty)}) before ${fair.name}`,
+                who: repOf(home) });
+            } else {
+              const donor = holders.filter((h) => h.id !== home).find((h) => qtyAt(state, h.id, it.id, lang) >= short);
+              if (donor) {
+                add({ ...base, key: `ship:${van.id}:${it.id}:${lang}`, kind: 'ship', severity: sev,
+                  title: `Ship ${fmtQty(it, short)} ${label} to ${home ? state.loc[home].name : van.name}`,
+                  detail: `${donor.name} has ${fmtQty(it, qtyAt(state, donor.id, it.id, lang))}. Needed for ${fair.name}`,
+                  who: 'Julia' });
+              } else {
+                add({ ...base, key: `reorder:${van.id}:${it.id}:${lang}`, kind: 'reorder', severity: 'red',
+                  title: `Reorder ${label}: ${van.name} is ${fmtQty(it, short)} short`,
+                  detail: `No holder has enough. Needed for ${fair.name}`, who: it.contact });
+              }
+            }
+          }
+          // Holder rule (per-language print: brochures under 2 boxes etc.), only when the van itself is covered
+          if (it.by_language && have >= min && home && homeQty < min && !holderLowSeen.has(`${home}:${it.id}:${lang}`)) {
+            holderLowSeen.add(`${home}:${it.id}:${lang}`);
+            add({ key: `holder:${home}:${it.id}:${lang}`, kind: 'holder_low', severity: 'amber', vanId: van.id,
+              fairId: fair.id, itemId: it.id, lang, contact: it.contact, who: it.contact,
+              title: `${state.loc[home].name} low on ${it.name}${langTag(lang)}`,
+              detail: `Has ${fmtQty(it, homeQty)}, minimum per fair is ${fmtQty(it, min)}. ${van.name} has ${fair.name} in ${days} days` });
+          }
+        }
+      }
+
+      // Kit: one alert per van per contact
+      const byContact = {};
+      for (const it of activeItems(state)) {
+        if (it.type !== 'kit' || !it.tracked) continue;
+        if (!minFor(it, van.id).needed) continue;
+        const k = kitStatus(state, van.id, it.id);
+        if (['missing', 'broken', 'not_packed'].includes(k.status)) {
+          (byContact[it.contact] ||= { missing: [], broken: [], not_packed: [] })[k.status].push(it.name);
+        }
+      }
+      for (const [contact, g] of Object.entries(byContact)) {
+        const bad = g.missing.length + g.broken.length;
+        const parts = [];
+        if (g.missing.length) parts.push(`${g.missing.length} missing`);
+        if (g.broken.length) parts.push(`${g.broken.length} broken`);
+        if (g.not_packed.length) parts.push(`${g.not_packed.length} not packed`);
+        const list = [...g.broken.map((n) => n + ' (broken)'), ...g.missing.map((n) => n + ' (missing)'), ...g.not_packed];
+        add({ key: `kit:${van.id}:${contact}:${bad ? 'bad' : 'unpacked'}`, kind: 'kit',
+          severity: bad && urgent ? 'red' : 'amber', vanId: van.id, fairId: fair.id, contact, who: contact,
+          title: `${van.name} kit (${contact}): ${parts.join(', ')}`, detail: list.join(', '), items: list });
+      }
+    }
+
+    // Weight
+    const w = vanWeight(state, van.id);
+    if (w.payload && w.pct >= warnPct) {
+      add({ key: `weight:${van.id}:${w.pct > 1 ? 'over' : 'near'}`, kind: 'weight', severity: w.pct > 1 ? 'red' : 'amber',
+        vanId: van.id, who: repOf(home),
+        title: `${van.name} ${w.pct > 1 ? 'over' : 'close to'} payload: ~${w.kg} / ${w.payload} kg`,
+        detail: 'Estimated from item weights and bikes. Edit weights in Admin.' });
+    }
+
+    // Double-booked van
+    const up = upcomingFairs(state, van.id, today);
+    for (let i = 0; i < up.length; i++) {
+      for (let j = i + 1; j < up.length; j++) {
+        const a = up[i], b = up[j];
+        if (b.start_date > a.end_date) break;
+        add({ key: `conflict:${a.id}:${b.id}`, kind: 'conflict', severity: 'amber', vanId: van.id, who: 'Julia',
+          title: `${van.name} double-booked`, detail: `${a.name} (${a.start_date}) overlaps ${b.name} (${b.start_date})` });
+      }
+    }
+  }
+
+  // Stock check reminder per holder
+  for (const h of holders) {
+    const age = h.last_checked ? daysBetween(h.last_checked.slice(0, 10), today) : null;
+    if (age === null || age >= checkDays) {
+      add({ key: `check:${h.id}:${h.last_checked || 'never'}`, kind: 'stock_check', severity: 'info', who: 'Julia',
+        title: `Check stock with ${h.name}`,
+        detail: age === null ? 'Never checked in the app' : `Last checked ${age} days ago` });
+    }
+  }
+
+  const now = new Date().toISOString();
+  const st = state.alertStateIndex || Object.fromEntries((state.alertState || []).map((a) => [a.key, a]));
+  const visible = [], snoozed = [];
+  for (const a of alerts) (st[a.key]?.snooze_until && st[a.key].snooze_until > now ? snoozed : visible).push(a);
+  const rank = { red: 0, amber: 1, info: 2 };
+  visible.sort((a, b) => rank[a.severity] - rank[b.severity] || (a.vanId || '').localeCompare(b.vanId || ''));
+  visible.snoozed = snoozed;
+  return visible;
+}
+
+// Shortages for a van's next fair, for the "what's short" summary
+export function vanShortList(alerts, vanId) {
+  return alerts.filter((a) => a.vanId === vanId && ['load', 'ship', 'reorder', 'kit'].includes(a.kind));
+}
+
+export function toCSV(rows, cols) {
+  const esc = (v) => {
+    if (v === null || v === undefined) return '';
+    const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  cols = cols || (rows[0] ? Object.keys(rows[0]) : []);
+  return [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
+}
