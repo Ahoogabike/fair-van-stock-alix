@@ -8,7 +8,7 @@ Tracks what is packed in the three fair vans, stock at each holder, and when giv
 
 ## First deploy (about 15 minutes)
 
-You need a Cloudflare account and Node 18+.
+You need a Cloudflare account and Node 20+.
 
 ```bash
 npm install
@@ -29,11 +29,19 @@ npm run deploy
 
 The app is now at `https://ahooga-fair-vans.<your-subdomain>.workers.dev`. Put that URL in `APP_URL` in `wrangler.toml` so emails link to it.
 
-### Auto-deploy from GitHub
+### Auto-deploy from GitHub (GitHub Actions, recommended)
 
-1. Push this folder to a private GitHub repo.
-2. Cloudflare dashboard → Workers & Pages → `ahooga-fair-vans` → Settings → Builds → **Connect** → pick the repo, branch `main`.
-3. Every push to `main` now redeploys. The database is not touched by deploys.
+Uses `.github/workflows/deploy.yml`. No Cloudflare GitHub app needed.
+
+1. Cloudflare dashboard → My Profile → API Tokens → Create Token → template **Edit Cloudflare Workers** → add permission **Account · D1 · Edit** → create, copy the token.
+2. Cloudflare dashboard → Workers & Pages → copy your **Account ID** (right-hand column).
+3. GitHub repo → Settings → Secrets and variables → Actions → New repository secret: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+4. Make sure `database_id` in `wrangler.toml` is your real D1 id (not the placeholder) and pushed.
+5. Push to `main`, or GitHub → Actions → Deploy → Run workflow.
+
+### Alternative: Cloudflare Workers Builds
+
+Workers & Pages → `ahooga-fair-vans` (deploy once with `npm run deploy` first) → Settings → Builds → Connect. Use **Workers**, not Pages: a Pages project can't run this app.
 
 ### Email notifications (optional)
 
