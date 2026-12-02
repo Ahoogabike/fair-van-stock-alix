@@ -18,34 +18,152 @@ let R = null;            // report form
 const pin = () => localStorage.getItem('fv_pin') || '';
 const isDesktop = () => window.matchMedia('(min-width: 960px)').matches;
 
+// ---------- offline: queue of field entries, replayed in order when there is signal
+const QUEUEABLE = ['/api/movement', '/api/report', '/api/kit', '/api/stockcheck'];
+let QUEUE = safeParse(localStorage.getItem('fv_queue'), []);
+let offline = !navigator.onLine;
+let flushing = false;
+function safeParse(s, d) { try { return s ? JSON.parse(s) : d; } catch { return d; } }
+const saveQueue = () => localStorage.setItem('fv_queue', JSON.stringify(QUEUE));
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+function rawFetch(path, method, body) {
+  return fetch(path, { method, headers: { 'content-type': 'application/json', 'x-team-pin': pin() }, body: body ? JSON.stringify(body) : undefined });
+}
+
+function enqueue(path, method, body) {
+  QUEUE.push({ path, method, body });
+  saveQueue();
+  if (S) { applyLocal({ path, body }); ALERTS = computeAlerts(S); }
+  return { queued: true };
+}
+
 async function api(path, method = 'GET', body) {
-  const res = await fetch(path, {
-    method,
-    headers: { 'content-type': 'application/json', 'x-team-pin': pin() },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const queueable = method === 'POST' && QUEUEABLE.includes(path);
+  if (queueable) body = { clientId: uuid(), at: new Date().toISOString(), ...body };
+  if (queueable && (!navigator.onLine || QUEUE.length)) {
+    const r = enqueue(path, method, body);
+    flushQueue();
+    return r;
+  }
+  let res;
+  try {
+    res = await rawFetch(path, method, body);
+  } catch {
+    offline = true;
+    if (queueable) return enqueue(path, method, body);
+    throw new Error('No connection. Try again when you have signal.');
+  }
+  offline = false;
   if (res.status === 401) { needPin = true; render(); throw new Error('PIN required'); }
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
   if (!res.ok) throw new Error(data?.error || 'Request failed');
   return data;
 }
 
-async function refresh(quiet = true) {
+async function flushQueue() {
+  if (flushing || !QUEUE.length) return;
+  flushing = true;
+  let sent = 0;
   try {
-    S = indexState(await api('/api/state'));
+    while (QUEUE.length) {
+      const q = QUEUE[0];
+      let res;
+      try { res = await rawFetch(q.path, q.method, q.body); } catch { offline = true; break; }
+      offline = false;
+      if (res.status === 401 || res.status >= 500) break;
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        toast(`Could not sync one entry: ${err.error || res.status}`, true);
+      }
+      QUEUE.shift();
+      saveQueue();
+      sent++;
+    }
+  } finally {
+    flushing = false;
+  }
+  if (sent) { toast(`Synced ${sent} entr${sent > 1 ? 'ies' : 'y'}`); await refresh(); } else render();
+}
+
+// Mirror a queued entry in the local state so the phone shows it straight away
+function applyLocal({ path, body: b }) {
+  const tracked = (id) => ['holder', 'van'].includes(S.loc[id]?.kind);
+  const row = (loc, item, lang) => {
+    const k = `${loc}|${item}|${lang || ''}`;
+    if (!S.stockIndex[k]) { S.stockIndex[k] = { location_id: loc, item_id: item, lang: lang || '', qty: 0 }; S.stock.push(S.stockIndex[k]); }
+    return S.stockIndex[k];
+  };
+  const bump = (loc, item, lang, d) => { if (loc && tracked(loc)) { const r = row(loc, item, lang); r.qty = Math.max(0, Number(r.qty) + d); } };
+  const set = (loc, item, lang, q) => { row(loc, item, lang).qty = Math.max(0, q); };
+  const log = (m) => S.movements.unshift({ at: b.at, person: b.by, pending: true, lang: '', ...m });
+  if (path === '/api/movement') {
+    if (b.type === 'swap') {
+      bump(b.vanId, b.itemId, b.lang, -b.qty); bump(b.holderId, b.itemId, b.lang, b.qty);
+      bump(b.holderId, b.itemId, b.inLang, -b.inQty); bump(b.vanId, b.itemId, b.inLang, b.inQty);
+      log({ type: 'swap_out', item_id: b.itemId, lang: b.lang, qty: b.qty, from_id: b.vanId, to_id: b.holderId });
+      log({ type: 'swap_in', item_id: b.itemId, lang: b.inLang, qty: b.inQty, from_id: b.holderId, to_id: b.vanId });
+    } else {
+      bump(b.from, b.itemId, b.lang, -b.qty); bump(b.to, b.itemId, b.lang, b.qty);
+      log({ type: b.type, item_id: b.itemId, lang: b.lang, qty: b.qty, from_id: b.from, to_id: b.to, fair_id: b.fairId });
+    }
+  } else if (path === '/api/kit') {
+    S.kitIndex[`${b.vanId}|${b.itemId}`] = { ...(S.kitIndex[`${b.vanId}|${b.itemId}`] || {}), van_id: b.vanId, item_id: b.itemId, status: b.status };
+    S.vanKit = Object.values(S.kitIndex);
+  } else if (path === '/api/stockcheck') {
+    for (const l of b.lines || []) if (!Number.isNaN(Number(l.qty))) set(b.locationId, l.itemId, l.lang, Number(l.qty));
+    if (S.loc[b.locationId]) S.loc[b.locationId].last_checked = b.at;
+  } else if (path === '/api/report') {
+    for (const l of b.lines || []) {
+      const it = S.item[l.itemId];
+      if (!it) continue;
+      const before = qtyAt(S, b.vanId, l.itemId, l.lang);
+      const min = minFor(it, b.vanId).min || 0;
+      set(b.vanId, l.itemId, l.lang, l.qty !== '' && l.qty != null ? Number(l.qty) : l.ok === false ? 0 : Math.max(before, min));
+    }
+    for (const k of b.kit || []) S.kitIndex[`${b.vanId}|${k.itemId}`] = { ...(S.kitIndex[`${b.vanId}|${k.itemId}`] || {}), van_id: b.vanId, item_id: k.itemId, status: k.status };
+    S.vanKit = Object.values(S.kitIndex);
+    S.reports.unshift({ at: b.at, van_id: b.vanId, fair_id: b.fairId, person: b.by, lines: b.lines, kit: b.kit, note: b.note, pending: true });
+  }
+}
+
+function loadState(raw) {
+  S = indexState(raw);
+  for (const q of QUEUE) applyLocal(q);
+  ALERTS = computeAlerts(S);
+}
+
+async function refresh(quiet = true) {
+  if (QUEUE.length && navigator.onLine) await flushQueue();
+  try {
+    const res = await rawFetch('/api/state', 'GET');
+    if (res.status === 401) { needPin = true; render(); return; }
+    if (!res.ok) throw new Error('Could not load data');
+    const text = await res.text();
+    loadState(JSON.parse(text));
+    try { localStorage.setItem('fv_state', text); } catch { /* storage full: offline copy skipped */ }
+    offline = false;
     needPin = false;
-    ALERTS = computeAlerts(S);
     render();
   } catch (e) {
-    if (!quiet && e.message !== 'PIN required') toast(e.message, true);
-    if (!S && !needPin) renderError(e.message);
+    offline = true;
+    if (S) render();
+    else if (!needPin) renderError('No connection and no saved copy on this phone yet. Open the app once with signal.');
+    if (!quiet) toast('No connection', true);
   }
 }
 
 async function act(fn, okMsg) {
   try {
-    await fn();
+    const r = await fn();
+    if (r?.queued) {
+      toast('Saved on this phone. Syncs when there is signal.');
+      buzz();
+      render();
+      return true;
+    }
     if (okMsg) toast(okMsg);
+    buzz();
     await refresh();
     return true;
   } catch (e) {
@@ -53,6 +171,7 @@ async function act(fn, okMsg) {
     return false;
   }
 }
+const buzz = () => { try { navigator.vibrate?.(25); } catch { /* not supported */ } };
 
 // ============================================================ dom helpers
 function h(tag, props, ...kids) {
@@ -171,8 +290,18 @@ function render() {
     report: reportView, alerts: alertsView, fairs: fairsView, history: historyView, inbox: inboxView, admin: adminView };
   const view = (pages[r.page] || homeView)(r.arg);
   const wide = ['dashboard', 'stock', 'history', 'admin', 'fairs'].includes(r.page);
-  app.replaceChildren(topbar(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page));
+  app.replaceChildren(topbar(), syncBanner(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page));
   window.scrollTo(0, y);
+  try { localStorage.setItem('fv_drafts', JSON.stringify({ L, R })); } catch { /* ignore */ }
+}
+
+function syncBanner() {
+  if (!offline && !QUEUE.length) return null;
+  const n = QUEUE.length;
+  const parts = [offline ? 'No signal' : null, n ? `${n} entr${n > 1 ? 'ies' : 'y'} waiting to sync` : 'everything is saved',
+    offline && S?.serverTime ? `data from ${fmtWhen(S.serverTime)}` : null].filter(Boolean);
+  return h('div', { class: `syncbar ${offline ? 'off' : ''}` }, h('span', { class: 'grow' }, parts.join(' · ')),
+    n && !offline ? h('button', { class: 'btn sm', onclick: () => flushQueue() }, 'Sync now') : null);
 }
 
 function renderError(msg) {
@@ -256,6 +385,7 @@ function homeView() {
   const vans = [...S.vans].sort((a, b) => (a.id === p.van_id ? -1 : b.id === p.van_id ? 1 : 0));
   return h('div', null,
     h('h1', null, `Hi ${p.name}`),
+    installHint(),
     h('div', { class: 'grid2' },
       h('button', { class: 'bigbtn y', onclick: () => { L = null; go('#/log'); } }, icon('log'), h('span', null, 'Log movement', h('br'), h('small', null, 'Received, loaded, returned'))),
       h('button', { class: 'bigbtn k', onclick: () => { R = null; go('#/report'); } }, icon('report'), h('span', null, 'After-fair report', h('br'), h('small', null, 'Under a minute')))),
@@ -263,6 +393,21 @@ function homeView() {
       mine.length > 3 ? h('a', { class: 'btn ghost block', href: '#/alerts', style: 'margin-top:10px' }, `All ${mine.length} alerts`) : null] : null,
     h('h2', null, 'Vans'),
     vans.map(vanCard));
+}
+
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; render(); });
+function installHint() {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (standalone || localStorage.getItem('fv_hint_done') || isDesktop()) return null;
+  const done = () => { localStorage.setItem('fv_hint_done', '1'); render(); };
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  return h('div', { class: 'card', style: 'margin-bottom:12px;border:2px solid var(--black)' },
+    h('div', { class: 'name' }, 'Put the app on your home screen'),
+    h('div', { class: 'small muted', style: 'margin-top:4px' }, ios ? 'Safari: tap Share, then “Add to Home Screen”. It then opens like an app, also without signal.' : 'It then opens like an app, also without signal.'),
+    h('div', { class: 'row', style: 'margin-top:10px' },
+      installEvt ? h('button', { class: 'btn sm primary', onclick: async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; done(); } }, 'Install') : null,
+      h('button', { class: 'btn sm ghost', onclick: done }, installEvt ? 'Not now' : 'Got it')));
 }
 
 function vanCard(van) {
@@ -390,7 +535,8 @@ function kitRow(van, it) {
     S.vanKit = [...S.vanKit.filter((r) => !(r.van_id === van.id && r.item_id === it.id)), row];
     ALERTS = computeAlerts(S);
     render();
-    api('/api/kit', 'POST', { vanId: van.id, itemId: it.id, status: next, by: myName() }).then(() => refresh()).catch((e) => toast(e.message, true));
+    buzz();
+    api('/api/kit', 'POST', { vanId: van.id, itemId: it.id, status: next, by: myName() }).then((r) => (r?.queued ? render() : refresh())).catch((e) => toast(e.message, true));
   };
   return h('div', { class: 'li col' },
     h('div', { class: 'row' },
@@ -652,7 +798,7 @@ function reportView() {
         h('div', { class: 'row' },
           h('div', { class: 'grow' }, h('div', { class: 'name' }, l.it.name, ' ', l.lang ? h('span', { class: 'pill lang' }, l.lang) : null),
             h('div', { class: 'sub' }, `Min ${fmtQ(l.it, l.min)}`, ' · ', h('button', { class: 'linkbtn', onclick: () => setLine(l.key, { showNum: !v.showNum }) }, 'enter count'))),
-          h('div', { class: 'seg', style: 'flex:none;width:150px' },
+          h('div', { class: 'seg yn', style: 'flex:none;width:150px' },
             h('button', { class: `yes ${v.ok === true ? 'on' : ''}`, onclick: () => setLine(l.key, { ok: v.ok === true ? undefined : true }) }, 'Yes'),
             h('button', { class: `no ${v.ok === false ? 'on' : ''}`, onclick: () => setLine(l.key, { ok: v.ok === false ? undefined : false }) }, 'No'))),
         numIn);
@@ -824,7 +970,7 @@ function dashboardView() {
         recentReports.length ? h('div', { class: 'list', style: 'margin-top:8px' }, recentReports.map(reportLi)) : h('div', { class: 'empty' }, 'No reports yet')),
       h('div', { class: 'card c6' }, h('div', { class: 'row' }, h('h3', { class: 'grow' }, 'History'), h('a', { class: 'small', href: '#/history' }, 'Full log')),
         S.movements.length ? h('div', { class: 'list', style: 'margin-top:8px' }, S.movements.slice(0, 12).map((m) => h('div', { class: 'li' },
-          h('div', { class: 'grow' }, h('div', { class: 'name' }, moveText(m)), h('div', { class: 'sub' }, `${fmtWhen(m.at)} · ${m.person || ''}`))))) : h('div', { class: 'empty' }, 'No movements yet')),
+          h('div', { class: 'grow' }, h('div', { class: 'name' }, moveText(m)), h('div', { class: 'sub' }, `${fmtWhen(m.at)} · ${m.person || ''}${m.pending ? ' · waiting to sync' : ''}`))))) : h('div', { class: 'empty' }, 'No movements yet')),
       h('div', { class: 'card c12' }, h('h3', null, 'Export'), h('p', { class: 'small muted' }, '“Excel” uses semicolons, which Belgian and German Excel open directly.'),
         exportButtons(['stock', 'van_kit', 'movements', 'reports', 'alerts', 'fairs', 'items']))));
 }
@@ -1077,9 +1223,21 @@ function adminSettings() {
 }
 
 // ============================================================ boot
-refresh(false);
+{
+  const drafts = safeParse(localStorage.getItem('fv_drafts'), {});
+  L = drafts.L || null;
+  R = drafts.R || null;
+  const cached = safeParse(localStorage.getItem('fv_state'), null);
+  if (cached) { loadState(cached); render(); }
+  refresh(!!cached);
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.addEventListener('online', () => { offline = false; flushQueue().then(() => refresh()); });
+window.addEventListener('offline', () => { offline = true; render(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
 setInterval(() => {
   const r = route().page;
   const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  if (QUEUE.length) flushQueue();
   if (document.visibilityState === 'visible' && !sheetOpen && !typing && !['log', 'report'].includes(r)) refresh();
 }, 60000);

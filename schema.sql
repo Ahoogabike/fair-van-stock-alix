@@ -10,6 +10,7 @@ DROP TABLE IF EXISTS reports;
 DROP TABLE IF EXISTS notifications;
 DROP TABLE IF EXISTS alert_state;
 DROP TABLE IF EXISTS settings;
+DROP TABLE IF EXISTS client_ops;
 
 CREATE TABLE people (
   id TEXT PRIMARY KEY,
@@ -135,6 +136,12 @@ CREATE TABLE alert_state (
 CREATE TABLE settings (
   key TEXT PRIMARY KEY,
   value TEXT
+);
+
+-- Offline sync: requests already applied, so a replayed request is not applied twice
+CREATE TABLE client_ops (
+  client_id TEXT PRIMARY KEY,
+  at TEXT NOT NULL
 );
 
 CREATE INDEX idx_mov_at ON movements(at);

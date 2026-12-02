@@ -23,6 +23,7 @@
 html, body { margin: 0; background: var(--grey-1); color: var(--ink); font-family: var(--font); font-size: 16px; -webkit-text-size-adjust: 100%; }
 body { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); }
 button, input, select, textarea { font: inherit; color: inherit; }
+button, a, summary, label, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 button { cursor: pointer; }
 a { color: inherit; }
 .boot { height: 100vh; display: grid; place-items: center; font-weight: 800; letter-spacing: .2em; font-size: 28px; }
@@ -100,6 +101,10 @@ h3 { font-size: 15px; margin: 0 0 6px; }
 .seg button.on.missing, .seg button.on.no { background: var(--red); }
 .seg button.on.broken { background: var(--amber); }
 .seg button.on.not_needed { background: var(--grey-4); }
+.seg.yn button { min-height: 50px; font-size: 16px; }
+.linkbtn { padding: 6px 0 !important; }
+.syncbar { position: sticky; top: calc(60px + env(safe-area-inset-top)); z-index: 19; display: flex; align-items: center; gap: 10px; background: var(--yellow); color: var(--black); font-weight: 700; font-size: 14px; padding: 8px 14px; }
+.syncbar.off { background: var(--ink); color: var(--yellow); }
 .seg.big button { min-height: var(--tap); font-size: 16px; }
 
 /* ---------- lists ---------- */

@@ -50,6 +50,14 @@ Emails go out on every after-fair report (immediately), on new alerts (checked h
 
 The PIN keeps casual visitors out. For real logins, put the Worker behind Cloudflare Access (Zero Trust, free up to 50 users) with one-time email codes.
 
+## On the phone
+
+- Mobile first: bottom nav, big tap targets, one-handed. Log a movement in 3 taps, after-fair report in under a minute.
+- **Add to home screen** (the app shows how on first open). It then opens like an app.
+- **Works without signal.** Movements, reports, kit changes and stock checks are saved on the phone and sync in order once there is signal. The yellow bar shows how many entries are waiting. Each entry keeps the time it was made, and a replayed entry is never applied twice.
+- Half-filled reports and movements survive closing the app.
+- Desktop gets a side nav and Julia's dashboard.
+
 ## How it works
 
 ### Data

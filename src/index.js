@@ -39,6 +39,19 @@ async function route(req, env, ctx, url) {
   const body = m === 'GET' || m === 'DELETE' ? null : await req.json().catch(() => ({}));
   const db = env.DB;
 
+  // Offline sync: phones replay queued requests with a clientId. Apply each one once.
+  if (body?.clientId) {
+    const seen = await db.prepare('SELECT 1 FROM client_ops WHERE client_id = ?').bind(body.clientId).first();
+    if (seen) return json({ ok: true, duplicate: true });
+    const res = await route2(req, env, ctx, url, p, m, body, db);
+    if (res.status < 300) await db.prepare('INSERT OR IGNORE INTO client_ops (client_id, at) VALUES (?, ?)').bind(body.clientId, now()).run();
+    return res;
+  }
+  return route2(req, env, ctx, url, p, m, body, db);
+}
+
+async function route2(req, env, ctx, url, p, m, body, db) {
+
   if (p === '/api/ping') return json({ ok: true });
   if (p === '/api/state' && m === 'GET') return json(await loadState(db));
 
@@ -151,10 +164,16 @@ function setStmt(db, loc, item, lang, qty) {
     .bind(loc, item, lang || '', Math.max(0, qty), t);
 }
 
+// Time the action happened on the phone (offline entries sync later). Never in the future.
+function clientTime(at) {
+  const t = Date.parse(at || '');
+  return Number.isFinite(t) && t <= Date.now() + 60000 ? new Date(t).toISOString() : now();
+}
+
 function movStmt(db, m) {
   return db.prepare(`INSERT INTO movements (at, type, item_id, lang, qty, from_id, to_id, fair_id, person, group_id, note)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(now(), m.type, m.item_id, m.lang || '', m.qty, m.from_id || null, m.to_id || null, m.fair_id || null,
+    .bind(clientTime(m.at), m.type, m.item_id, m.lang || '', m.qty, m.from_id || null, m.to_id || null, m.fair_id || null,
       m.person || null, m.group_id || null, m.note || null);
 }
 
@@ -166,6 +185,7 @@ async function getQty(db, loc, item, lang) {
 
 // ------------------------------------------------------------------ movements
 async function postMovement(db, b) {
+  const AT = b.at;
   const { type, itemId, by, fairId, note } = b;
   const lang = b.lang || '';
   const qty = Number(b.qty);
@@ -180,15 +200,15 @@ async function postMovement(db, b) {
     if (!vanId || !holderId || !inLang || !(inQty > 0)) throw new Error('Swap needs van, holder, both languages and quantities');
     const g = crypto.randomUUID();
     stmts.push(deltaStmt(db, vanId, itemId, lang, -qty), deltaStmt(db, holderId, itemId, lang, qty));
-    stmts.push(movStmt(db, { type: 'swap_out', item_id: itemId, lang, qty, from_id: vanId, to_id: holderId, fair_id: fairId, person: by, group_id: g, note }));
+    stmts.push(movStmt(db, { at: AT, type: 'swap_out', item_id: itemId, lang, qty, from_id: vanId, to_id: holderId, fair_id: fairId, person: by, group_id: g, note }));
     stmts.push(deltaStmt(db, holderId, itemId, inLang, -inQty), deltaStmt(db, vanId, itemId, inLang, inQty));
-    stmts.push(movStmt(db, { type: 'swap_in', item_id: itemId, lang: inLang, qty: inQty, from_id: holderId, to_id: vanId, fair_id: fairId, person: by, group_id: g, note }));
+    stmts.push(movStmt(db, { at: AT, type: 'swap_in', item_id: itemId, lang: inLang, qty: inQty, from_id: holderId, to_id: vanId, fair_id: fairId, person: by, group_id: g, note }));
   } else if (['received', 'loaded', 'returned'].includes(type)) {
     const from = b.from || null, to = b.to || null;
     if (!to) throw new Error('Destination is required');
     if (from && (await tracked(from))) stmts.push(deltaStmt(db, from, itemId, lang, -qty));
     if (await tracked(to)) stmts.push(deltaStmt(db, to, itemId, lang, qty));
-    stmts.push(movStmt(db, { type, item_id: itemId, lang, qty, from_id: from, to_id: to, fair_id: fairId, person: by, note }));
+    stmts.push(movStmt(db, { at: AT, type, item_id: itemId, lang, qty, from_id: from, to_id: to, fair_id: fairId, person: by, note }));
   } else {
     throw new Error('Unknown movement type');
   }
@@ -197,6 +217,7 @@ async function postMovement(db, b) {
 }
 
 async function postKit(db, b) {
+  const AT = b.at;
   const { vanId, itemId, status, by } = b;
   if (!vanId || !itemId || !status) throw new Error('Van, item and status are required');
   await db.batch([
@@ -204,12 +225,13 @@ async function postKit(db, b) {
       ON CONFLICT(van_id, item_id) DO UPDATE SET status = excluded.status, count = excluded.count,
       updated_at = excluded.updated_at, updated_by = excluded.updated_by, note = COALESCE(excluded.note, van_kit.note)`)
       .bind(vanId, itemId, status, b.count ?? null, now(), by || null, b.note ?? null),
-    movStmt(db, { type: 'kit', item_id: itemId, qty: b.count ?? 0, to_id: vanId, person: by, note: status }),
+    movStmt(db, { at: AT, type: 'kit', item_id: itemId, qty: b.count ?? 0, to_id: vanId, person: by, note: status }),
   ]);
   return { ok: true };
 }
 
 async function postStockCheck(db, b) {
+  const AT = b.at;
   const { locationId, by, lines = [] } = b;
   if (!locationId) throw new Error('Location is required');
   const stmts = [];
@@ -219,7 +241,7 @@ async function postStockCheck(db, b) {
     const before = await getQty(db, locationId, l.itemId, l.lang);
     if (before === q) continue;
     stmts.push(setStmt(db, locationId, l.itemId, l.lang, q));
-    stmts.push(movStmt(db, { type: 'adjust', item_id: l.itemId, lang: l.lang, qty: q - before, to_id: locationId, person: by, note: `Stock check: ${before} → ${q}` }));
+    stmts.push(movStmt(db, { at: AT, type: 'adjust', item_id: l.itemId, lang: l.lang, qty: q - before, to_id: locationId, person: by, note: `Stock check: ${before} → ${q}` }));
   }
   stmts.push(db.prepare('UPDATE locations SET last_checked = ? WHERE id = ?').bind(now(), locationId));
   await db.batch(stmts);
@@ -228,6 +250,7 @@ async function postStockCheck(db, b) {
 
 // ------------------------------------------------------------------ after-fair report
 async function postReport(db, b) {
+  const AT = b.at;
   const { vanId, fairId, by, lines = [], kit = [], note } = b;
   if (!vanId) throw new Error('Van is required');
   const items = Object.fromEntries((await db.prepare('SELECT * FROM items').all()).results
@@ -248,7 +271,7 @@ async function postReport(db, b) {
     if (l.ok === false || (min && after < min)) shortList.push(`${it.name}${l.lang ? ' ' + l.lang : ''}`);
     if (after !== before) {
       stmts.push(setStmt(db, vanId, l.itemId, l.lang, after));
-      stmts.push(movStmt(db, { type: 'report', item_id: l.itemId, lang: l.lang, qty: after - before, to_id: vanId, fair_id: fairId, person: by, note: `After-fair: ${before} → ${after}` }));
+      stmts.push(movStmt(db, { at: AT, type: 'report', item_id: l.itemId, lang: l.lang, qty: after - before, to_id: vanId, fair_id: fairId, person: by, note: `After-fair: ${before} → ${after}` }));
     }
   }
   const kitIssues = [];
@@ -258,7 +281,7 @@ async function postReport(db, b) {
     stmts.push(db.prepare(`INSERT INTO van_kit (van_id, item_id, status, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(van_id, item_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
       .bind(vanId, k.itemId, k.status, now(), by || null));
-    stmts.push(movStmt(db, { type: 'kit', item_id: k.itemId, qty: 0, to_id: vanId, fair_id: fairId, person: by, note: k.status }));
+    stmts.push(movStmt(db, { at: AT, type: 'kit', item_id: k.itemId, qty: 0, to_id: vanId, fair_id: fairId, person: by, note: k.status }));
   }
   const title = `After-fair report: ${van?.name || vanId}${fair ? ' · ' + fair.name : ''} (${by || 'someone'})`;
   const text = [
@@ -267,7 +290,7 @@ async function postReport(db, b) {
     note ? `Note: ${note}` : null,
   ].filter(Boolean).join('\n');
   stmts.push(db.prepare('INSERT INTO reports (at, van_id, fair_id, person, lines, kit, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(now(), vanId, fairId || null, by || null, JSON.stringify(lines), JSON.stringify(kit), note || null));
+    .bind(clientTime(AT), vanId, fairId || null, by || null, JSON.stringify(lines), JSON.stringify(kit), note || null));
   stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'report', ?, ?)").bind(now(), title, text));
   const res = await db.batch(stmts);
   return { id: res[res.length - 2]?.meta?.last_row_id, title, text };
