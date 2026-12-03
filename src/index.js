@@ -1,5 +1,5 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
-import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK } from '../public/logic.js';
+import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason } from '../public/logic.js';
 import { odooReady, createRestockTransfer, testOdoo } from './odoo.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -19,11 +19,12 @@ export default {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
-      if (env.TEAM_PIN) {
-        const pin = request.headers.get('x-team-pin') || url.searchParams.get('pin');
-        if (pin !== env.TEAM_PIN) return bad('Wrong or missing team PIN', 401);
-      }
-      return await route(request, env, ctx, url);
+      const p = url.pathname.replace(/\/+$/, '');
+      if (p === '/api/people-public' && request.method === 'GET') return json(await peoplePublic(env.DB));
+      if (p === '/api/login' && request.method === 'POST') return await login(env, await request.json().catch(() => ({})));
+      const who = await authPerson(env, request);
+      if (!who) return bad('Please log in again', 401);
+      return await route(request, env, ctx, url, who);
     } catch (e) {
       console.error(e);
       return bad(e.message || 'Server error', 500);
@@ -35,11 +36,15 @@ export default {
   },
 };
 
-async function route(req, env, ctx, url) {
+async function route(req, env, ctx, url, who) {
   const p = url.pathname.replace(/\/+$/, '');
   const m = req.method;
   const body = m === 'GET' || m === 'DELETE' ? null : await req.json().catch(() => ({}));
   const db = env.DB;
+  url.__who = who.id;
+  if (body) { body.by = who.name; }
+  const denied = permission(who, p, m, body);
+  if (denied) return bad(denied, 403);
 
   // Offline sync: phones replay queued requests with a clientId. Apply each one once.
   if (body?.clientId) {
@@ -55,6 +60,7 @@ async function route(req, env, ctx, url) {
 // Every change that can affect stock or fairs re-checks which restocks are needed, so they appear immediately
 async function route2(req, env, ctx, url, p, m, body, db) {
   const res = await route3(req, env, ctx, url, p, m, body, db);
+  if (res.status === 200 && p === '/api/state') return res;
   if (m !== 'GET' && res.status < 300 && !p.startsWith('/api/restocks') && !p.startsWith('/api/notifications')) {
     try { await syncRestocks(env, ctx); } catch (e) { console.error('restock sync', e); }
   }
@@ -64,7 +70,18 @@ async function route2(req, env, ctx, url, p, m, body, db) {
 async function route3(req, env, ctx, url, p, m, body, db) {
 
   if (p === '/api/ping') return json({ ok: true });
-  if (p === '/api/state' && m === 'GET') return json(await loadState(db, env));
+  if (p === '/api/state' && m === 'GET') {
+    const st = await loadState(db, env);
+    const who = await db.prepare('SELECT * FROM people WHERE id = ?').bind(url.__who).first();
+    return json({ ...scopeState(st, who), me: who ? { id: who.id, name: who.name, role: who.role, van_id: who.van_id, location_id: who.location_id } : null });
+  }
+  if (p === '/api/people/pin' && m === 'PUT') {
+    const pin = String(body.pin || '');
+    if (!/^\d{4,8}$/.test(pin)) throw new Error('PIN must be 4 to 8 digits');
+    await db.prepare('UPDATE people SET pin_hash = ? WHERE id = ?').bind(await pinHash(env, body.id, pin), body.id).run();
+    await db.prepare('DELETE FROM login_fails WHERE person_id = ?').bind(body.id).run();
+    return json({ ok: true });
+  }
 
   if (p === '/api/movement' && m === 'POST') return json(await postMovement(db, body));
   if (p === '/api/report' && m === 'POST') {
@@ -82,7 +99,7 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   // Restocks: confirm the delivery address → draft Odoo transfer
   let rm;
   if ((rm = p.match(/^\/api\/restocks\/(\d+)\/(confirm|cancel|delivered|reopen)$/)) && m === 'POST') {
-    return json(await restockAction(env, Number(rm[1]), rm[2], body));
+    return json(await restockAction(env, Number(rm[1]), rm[2], body, url.__who));
   }
   if (p === '/api/odoo/test' && m === 'POST') {
     const st = indexState(await loadState(db, env));
@@ -328,7 +345,7 @@ async function postReport(db, b) {
   ].filter(Boolean).join('\n');
   stmts.push(db.prepare('INSERT INTO reports (at, van_id, fair_id, person, lines, kit, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind(clientTime(AT), vanId, fairId || null, by || null, JSON.stringify(lines), JSON.stringify(kit), note || null));
-  stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'report', ?, ?)").bind(now(), title, text));
+  stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'report', ?, ?, ?)").bind(now(), title, text, vanId));
   const res = await db.batch(stmts);
   return { id: res[res.length - 2]?.meta?.last_row_id, title, text, replace };
 }
@@ -520,7 +537,7 @@ async function notifyReplacement(env, list, by) {
         it?.contact ? `Responsible: ${it.contact}.` : null,
         r.note ? `Note: ${r.note}` : null,
       ].filter(Boolean).join('\n');
-      await db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'alert', ?, ?)").bind(now(), title, text).run();
+      await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.vanId).run();
       await sendEmail(env, await emailsFor(db, st.settings.replacement_notify), `[Fair vans] ${title}`, text);
     }
   } catch (e) { console.error('replacement notify', e); }
@@ -572,7 +589,7 @@ async function syncRestocks(env, ctx) {
       ...f.lines.map((l) => `• ${l.qty} ${st.item[l.itemId]?.unit === 'box' ? 'box(es) ' : ''}${st.item[l.itemId]?.name}${l.lang ? ' ' + l.lang : ''}`),
       '', 'The Odoo transfer is created as soon as someone confirms where the van will be. Open the app: Restocks.',
     ].join('\n');
-    await db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'alert', ?, ?)").bind(now(), title, text).run();
+    await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, f.vanId).run();
     const repIds = st.people.filter((p) => p.van_id === f.vanId).map((p) => p.id);
     const to = [...new Set([...(await emailsFor(db, [...repIds, ...String(st.settings.restock_notify || 'julia').split(',')].join(',')))])];
     const send = sendEmail(env, to, `[Fair vans] ${title}`, text);
@@ -581,10 +598,13 @@ async function syncRestocks(env, ctx) {
   return { needs: needs.length, created: fresh.length };
 }
 
-async function restockAction(env, id, action, b) {
+async function restockAction(env, id, action, b, whoId) {
   const db = env.DB;
   const r = await db.prepare('SELECT * FROM restocks WHERE id = ?').bind(id).first();
   if (!r) throw new Error('Restock not found');
+  const who = await db.prepare('SELECT * FROM people WHERE id = ?').bind(whoId).first();
+  const denied = denyReason(who, 'restock', { vanId: r.van_id });
+  if (denied) throw new Error(denied);
   r.lines = safeJSON(r.lines, []);
   const by = b.by || null;
 
@@ -627,11 +647,73 @@ async function restockAction(env, id, action, b) {
       .bind(res.pickingId, res.name, res.partnerId, now(), id).run();
     const title = `Restock in Odoo: ${res.name} for ${van.name}`;
     const text = `Draft transfer ${res.name} created (BrainLog → ${van.name}). Please check and confirm it in Odoo.\nDeliver to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}\nNeeded by: ${restock.needed_by || 'asap'}\nAddress confirmed by ${by}.`;
-    await db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'alert', ?, ?)").bind(now(), title, text).run();
+    await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.van_id).run();
     await sendEmail(env, await emailsFor(db, st.settings.restock_notify), `[Fair vans] ${title}`, text);
     return { ok: true, odoo: res };
   } catch (e) {
     await db.prepare("UPDATE restocks SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(e.message, now(), id).run();
     return { ok: false, error: e.message };
   }
+}
+
+// ------------------------------------------------------------------ access: personal PINs, tokens, permissions
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const secretOf = (env) => env.SESSION_SECRET || `fv:${env.ADMIN_PIN || 'dev'}`;
+async function sha(text) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(text))); }
+async function hmac(env, msg) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secretOf(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
+}
+const pinHash = (env, id, pin) => sha(`${secretOf(env)}:${id}:${pin}`);
+const TOKEN_DAYS = 120;
+
+async function peoplePublic(db) {
+  return (await db.prepare('SELECT id, name, role, van_id, pin_hash FROM people ORDER BY sort, name').all()).results
+    .map((p) => ({ id: p.id, name: p.name, role: p.role, van_id: p.van_id, has_pin: !!p.pin_hash }));
+}
+
+async function login(env, b) {
+  const db = env.DB;
+  const p = await db.prepare('SELECT * FROM people WHERE id = ?').bind(b.personId || '').first();
+  if (!p) return bad('Unknown person', 400);
+  const lock = await db.prepare('SELECT * FROM login_fails WHERE person_id = ?').bind(p.id).first();
+  if (lock?.locked_until && lock.locked_until > now()) return bad('Too many wrong PINs. Try again in 15 minutes or ask Alix.', 429);
+  const pin = String(b.pin || '');
+  const ok = (p.pin_hash && p.pin_hash === (await pinHash(env, p.id, pin))) || (p.role === 'admin' && env.ADMIN_PIN && pin === env.ADMIN_PIN);
+  if (!ok) {
+    const count = (lock?.count || 0) + 1;
+    await db.prepare('INSERT INTO login_fails (person_id, count, locked_until) VALUES (?, ?, ?) ON CONFLICT(person_id) DO UPDATE SET count = excluded.count, locked_until = excluded.locked_until')
+      .bind(p.id, count >= 5 ? 0 : count, count >= 5 ? new Date(Date.now() + 15 * 60000).toISOString() : null).run();
+    await new Promise((r) => setTimeout(r, 400));
+    return bad(p.pin_hash || p.role === 'admin' ? 'Wrong PIN' : 'No PIN set for you yet. Ask Alix.', 401);
+  }
+  await db.prepare('DELETE FROM login_fails WHERE person_id = ?').bind(p.id).run();
+  const exp = Date.now() + TOKEN_DAYS * 86400000;
+  const token = `${p.id}.${exp}.${await hmac(env, `${p.id}.${exp}.${p.pin_hash || ''}`)}`;
+  return json({ token, me: { id: p.id, name: p.name, role: p.role, van_id: p.van_id, location_id: p.location_id } });
+}
+
+async function authPerson(env, req) {
+  const t = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const [id, exp, sig] = t.split('.');
+  if (!id || !exp || !sig || Number(exp) < Date.now()) return null;
+  const p = await env.DB.prepare('SELECT * FROM people WHERE id = ?').bind(id).first();
+  if (!p) return null;
+  return sig === (await hmac(env, `${p.id}.${exp}.${p.pin_hash || ''}`)) ? p : null;
+}
+
+function permission(who, p, m, b) {
+  const map = [
+    [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
+    [/^\/api\/items/, 'items'], [/^\/api\/people\/pin$/, 'pin'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
+    [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
+    [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
+  ];
+  if (m === 'GET' && !p.startsWith('/api/export/')) return null;
+  if (p === '/api/notifications/read') return null;
+  const hit = map.find(([re]) => re.test(p));
+  if (!hit) return null;
+  if (hit[1] === 'restock') return null; // checked in restockAction against the request's van
+  return denyReason(who, hit[1], { ...(b || {}) });
 }

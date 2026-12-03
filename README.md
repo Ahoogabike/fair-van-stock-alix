@@ -3,7 +3,7 @@
 Tracks what is packed in the three fair vans, stock at each holder, and when giveaways run out, so no fair starts short.
 
 - **Stack:** one Cloudflare Worker (API + static app) and Cloudflare D1 (shared SQLite). No build step, no framework.
-- **Access:** a shared team PIN, entered once per phone, then a name picker.
+- **Access:** pick your name, enter your personal PIN; the phone stays logged in. What you see depends on your role.
 - **Deploys:** push to GitHub `main` and Cloudflare redeploys.
 
 ## First deploy (about 15 minutes)
@@ -20,8 +20,9 @@ npx wrangler d1 create ahooga-fair-vans
 # 2. Create the tables and load the items, vans, holders, people and 2027 fairs
 npm run db:init:remote
 
-# 3. Team PIN (share it with the reps)
-npx wrangler secret put TEAM_PIN
+# 3. Your admin PIN (to log in as Alix the first time) and a random secret for logins
+npx wrangler secret put ADMIN_PIN
+npx wrangler secret put SESSION_SECRET   # any long random text, e.g. from a password generator
 
 # 4. Deploy
 npm run deploy
@@ -56,7 +57,7 @@ Emails go out on every after-fair report (immediately), on new alerts (checked h
 
 ### Tighter access (optional)
 
-The PIN keeps casual visitors out. For real logins, put the Worker behind Cloudflare Access (Zero Trust, free up to 50 users) with one-time email codes.
+Personal PINs are the login. For an extra layer, you can put the Worker behind Cloudflare Access (Zero Trust, free up to 50 users) with one-time email codes.
 
 ## Broken kit → Julia, immediately
 
@@ -93,6 +94,22 @@ Product mapping and unit conversion are per item (Admin → Items → Odoo resto
 ```bash
 npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_restocks.sql
 ```
+
+## Who sees what
+
+| Role | Who | Sees and does |
+|---|---|---|
+| Van responsible (rep) | Daniel, Kara, Mark, Stuart | Only their own van and garage: checklist, log movements, after-fair report, their alerts and restocks, their inbox. The server only sends them that data. |
+| Sales ops | Julia | All vans and holders, **Low stock**, dashboard, fairs, restocks, stock checks, exports, holder addresses. |
+| Admin | Alix | Everything, plus **Packing list**, items, people, PINs and settings. |
+
+**First login:** log in as Alix with `ADMIN_PIN`, then Admin → People → each person → set a 4 to 8 digit PIN (and their van, garage, email). Hand PINs over in person. Setting a new PIN logs that person out everywhere. Five wrong PINs lock that person for 15 minutes. `ADMIN_PIN` always works for admins, as a recovery key.
+
+**Packing list** (Alix): one table of all items × vans. Default minimum plus a column per van: a number overrides, `0` = not needed in that van, `✓` = needed without minimum, empty = default. Kit numbers are how many must be packed. Saves as you leave the cell. Click an item to edit unit, weight, Odoo mapping or remove it.
+
+**Low stock** (Julia): every consumable at every holder and van against what the fairs in the look-ahead window need. *Gap* = what holders and vans together can't cover, i.e. what to order from the supplier. Also shows vans below minimum, restocks waiting for an address and stock checks due.
+
+**Upgrading a database created before this version:** `npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/003_access.sql`, then set `ADMIN_PIN` and `SESSION_SECRET`. `TEAM_PIN` is no longer used.
 
 ## On the phone
 
@@ -151,7 +168,7 @@ Red = the fair is within 7 days, or nobody has the stock. All thresholds are in 
 ```bash
 npm install
 npm run db:init:local
-echo "TEAM_PIN=1234" > .dev.vars
+printf "ADMIN_PIN=1234\nSESSION_SECRET=dev\n" > .dev.vars
 npm run dev        # http://localhost:8787
 ```
 

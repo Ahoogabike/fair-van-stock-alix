@@ -12,6 +12,7 @@ DROP TABLE IF EXISTS alert_state;
 DROP TABLE IF EXISTS settings;
 DROP TABLE IF EXISTS client_ops;
 DROP TABLE IF EXISTS restocks;
+DROP TABLE IF EXISTS login_fails;
 
 CREATE TABLE people (
   id TEXT PRIMARY KEY,
@@ -21,6 +22,7 @@ CREATE TABLE people (
   van_id TEXT,                     -- default van for this person
   email TEXT,
   notify INTEGER NOT NULL DEFAULT 0,
+  pin_hash TEXT,                   -- personal PIN (hashed). Admins can also use the ADMIN_PIN secret
   sort INTEGER NOT NULL DEFAULT 0
 );
 
@@ -128,6 +130,7 @@ CREATE TABLE notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL,
   kind TEXT NOT NULL,              -- report | alert | reminder | digest
+  van_id TEXT,                     -- set when it concerns one van (van responsibles only see these)
   title TEXT NOT NULL,
   body TEXT,
   read_by TEXT NOT NULL DEFAULT '[]'
@@ -165,6 +168,13 @@ CREATE TABLE restocks (
   odoo_partner_id INTEGER,
   error TEXT,
   note TEXT
+);
+
+-- Failed PIN attempts: 5 in a row locks that person for 15 minutes
+CREATE TABLE login_fails (
+  person_id TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT
 );
 
 -- Offline sync: requests already applied, so a replayed request is not applied twice

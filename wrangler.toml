@@ -19,5 +19,7 @@ crons = ["0 * * * *", "0 7 * * 1"]
 APP_URL = ""
 MAIL_FROM = ""
 # Secrets (set with `npx wrangler secret put NAME`, never commit them):
-#   TEAM_PIN        shared PIN asked once per phone
+#   ADMIN_PIN       admin login / recovery PIN
+#   SESSION_SECRET  random text used to sign logins
+#   ODOO_URL, ODOO_DB, ODOO_LOGIN, ODOO_API_KEY  Odoo restocks
 #   RESEND_API_KEY  optional, enables email notifications

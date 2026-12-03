@@ -61,6 +61,55 @@ export function restockNeeds(state, today = todayISO()) {
   return out;
 }
 
+// What a person may see. Van responsibles (role rep) only get their own van, their own garage and
+// what concerns them. Used by the server before sending data, so nothing else reaches their phone.
+export function scopeState(state, person) {
+  const people = (state.people || []).map(({ pin_hash, ...p }) => ({ ...p, has_pin: !!pin_hash }));
+  if (!person || person.role !== 'rep') return { ...state, people, scope: { role: person?.role || 'admin' } };
+  const van = person.van_id || null, hold = person.location_id || null;
+  const own = new Set([van, hold].filter(Boolean));
+  return {
+    ...state,
+    scope: { role: 'rep', vanId: van, holderId: hold },
+    people: people.map((p) => ({ id: p.id, name: p.name, role: p.role, van_id: p.van_id, location_id: p.location_id })),
+    locations: (state.locations || []).filter((x) => x.kind !== 'van' || x.id === van)
+      .map((x) => (own.has(x.id) ? x : { ...x, address: {}, last_checked: null, odoo_location_id: null, payload_kg: null })),
+    stock: (state.stock || []).filter((x) => own.has(x.location_id)),
+    vanKit: (state.vanKit || []).filter((x) => x.van_id === van),
+    fairs: (state.fairs || []).filter((x) => x.van_id === van),
+    movements: (state.movements || []).filter((m) => own.has(m.from_id) || own.has(m.to_id)),
+    reports: (state.reports || []).filter((r) => r.van_id === van),
+    restocks: (state.restocks || []).filter((r) => r.van_id === van),
+    notifications: (state.notifications || []).filter((n) => van && n.van_id === van),
+    settings: Object.fromEntries(Object.entries(state.settings || {}).filter(([k]) => !k.startsWith('odoo_') && !k.endsWith('_notify'))),
+    config: { ...(state.config || {}), odooUrl: '' },
+  };
+}
+
+// Server-side permission check for changes. Returns an error message, or null when allowed.
+export function denyReason(person, action, body = {}, locKind = () => null) {
+  if (!person) return 'Log in first';
+  const role = person.role;
+  if (role === 'admin') return null;
+  const opsOnly = ['fairs', 'locations', 'export', 'cron', 'snooze', 'odoo_test', 'stock_any'];
+  const adminOnly = ['items', 'people', 'settings', 'pin'];
+  if (adminOnly.includes(action)) return 'Only an admin can change this';
+  if (role === 'ops') return null;
+  if (opsOnly.includes(action)) return 'Only Julia or an admin can do this';
+  // rep
+  const van = person.van_id, hold = person.location_id;
+  const ownVan = (id) => !!id && id === van;
+  if (['kit', 'report', 'restock'].includes(action)) return ownVan(body.vanId) ? null : 'You can only update your own van';
+  if (action === 'stockcheck') return [van, hold].filter(Boolean).includes(body.locationId) ? null : 'You can only count your own van or garage';
+  if (action === 'movement') {
+    if (body.type === 'swap') return ownVan(body.vanId) ? null : 'You can only swap in your own van';
+    const okFrom = !body.from || body.from === hold || body.from === van || (body.type === 'received' && ['brainlog', 'julia'].includes(body.from));
+    const okTo = body.to === hold || body.to === van || (body.type === 'returned' && ['brainlog', 'brussels'].includes(body.to));
+    return okFrom && okTo ? null : 'You can only log movements for your own van or garage';
+  }
+  return null;
+}
+
 export const isMerch = (name) => MERCH.test(name || '');
 export const MERCH_NOTE = 'Dealer merch, keep at Brainlog.';
 

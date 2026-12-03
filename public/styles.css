@@ -217,7 +217,9 @@ table.t td.wrap { white-space: normal; min-width: 220px; }
 @media (min-width: 960px) {
   body { padding-bottom: 0; }
   .bottomnav { display: none; }
-  .shell { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 60px); }
+  .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 60px); }
+  main { min-width: 0; margin: 0; width: 100%; }
+  main.narrow { max-width: 760px; }
   .side { display: block; background: var(--white); border-right: 1px solid var(--grey-2); padding: 14px 10px; position: sticky; top: 60px; height: calc(100vh - 60px); overflow: auto; }
   .side a { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; border-radius: 10px; text-decoration: none; font-weight: 600; color: var(--grey-4); }
   .side a svg { width: 20px; height: 20px; }
@@ -240,3 +242,22 @@ table.t td.wrap { white-space: normal; min-width: 220px; }
   .search { top: 60px; }
 }
 @media (max-width: 959px) { .dash > * + * { margin-top: 12px; } .dash .card + .card { margin-top: 12px; } }
+
+/* packing list + low stock */
+.cellin { width: 64px; height: 36px; border: 1.5px solid var(--grey-2); border-radius: 8px; text-align: right; padding: 0 8px; font-weight: 700; font-size: 15px; background: var(--white); }
+.cellin:focus { outline: none; border-color: var(--black); }
+.cellin.def { background: var(--yellow-soft); }
+.cellin.off { background: var(--grey-1); color: var(--grey-3); }
+.cellin.saving { border-color: var(--yellow); }
+.cellin.saved { border-color: var(--green); }
+table.packing td { vertical-align: middle; }
+.dash > .c3 { grid-column: span 3; }
+.tile-stat .big { font-size: 32px; font-weight: 800; line-height: 1.1; }
+.tile-stat.red .big { color: var(--red); }
+.tile-stat.amber .big { color: var(--amber); }
+.dot-s { display: inline-block; width: 9px; height: 9px; border-radius: 5px; margin-right: 8px; background: var(--green); }
+.dot-s.red { background: var(--red); }
+.dot-s.amber { background: var(--yellow); }
+@media (max-width: 959px) { .dash > .c3 { display: inline-block; width: calc(50% - 6px); margin-top: 0 !important; margin-bottom: 12px; } .dash > .c3:nth-child(odd) { margin-right: 12px; } }
+table.packing td:first-child { white-space: normal; min-width: 220px; max-width: 360px; }
+.tablewrap.tall { max-height: calc(100vh - 230px); }

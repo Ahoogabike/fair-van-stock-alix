@@ -7,8 +7,11 @@ import {
 // ============================================================ state
 let S = null;            // server state, indexed
 let ALERTS = [];
-let me = localStorage.getItem('fv_me') || '';
-let needPin = false;
+let me = '';
+let token = localStorage.getItem('fv_token') || '';
+let needLogin = !token;
+let PEOPLE = null;      // names for the login picker
+let loginFor = null;    // person picked, waiting for PIN
 let sheetOpen = false;
 const openCats = new Set(['bikes', 'stand', 'marketing', 'tools']);
 const ui = { alertsFilter: 'all', fairsFilter: 'upcoming', fairsVan: 'all', adminTab: 'items', adminCat: 'all',
@@ -16,7 +19,7 @@ const ui = { alertsFilter: 'all', fairsFilter: 'upcoming', fairsVan: 'all', admi
 let L = null;            // log wizard
 let R = null;            // report form
 
-const pin = () => localStorage.getItem('fv_pin') || '';
+const authHeader = (t = token) => ({ authorization: `Bearer ${t}` });
 const isDesktop = () => window.matchMedia('(min-width: 960px)').matches;
 
 // ---------- offline: queue of field entries, replayed in order when there is signal
@@ -28,14 +31,14 @@ function safeParse(s, d) { try { return s ? JSON.parse(s) : d; } catch { return 
 const saveQueue = () => localStorage.setItem('fv_queue', JSON.stringify(QUEUE));
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
-function rawFetch(path, method, body) {
-  return fetch(path, { method, headers: { 'content-type': 'application/json', 'x-team-pin': pin() }, body: body ? JSON.stringify(body) : undefined });
+function rawFetch(path, method, body, t = token) {
+  return fetch(path, { method, headers: { 'content-type': 'application/json', ...authHeader(t) }, body: body ? JSON.stringify(body) : undefined });
 }
 
 function enqueue(path, method, body) {
-  QUEUE.push({ path, method, body });
+  QUEUE.push({ path, method, body, token });
   saveQueue();
-  if (S) { applyLocal({ path, body }); ALERTS = computeAlerts(S); }
+  if (S) { applyLocal({ path, body }); ALERTS = myScopeAlerts(); }
   return { queued: true };
 }
 
@@ -56,7 +59,7 @@ async function api(path, method = 'GET', body) {
     throw new Error('No connection. Try again when you have signal.');
   }
   offline = false;
-  if (res.status === 401) { needPin = true; render(); throw new Error('PIN required'); }
+  if (res.status === 401) { logout(); throw new Error('Please log in again'); }
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
   if (!res.ok) throw new Error(data?.error || 'Request failed');
   return data;
@@ -70,7 +73,7 @@ async function flushQueue() {
     while (QUEUE.length) {
       const q = QUEUE[0];
       let res;
-      try { res = await rawFetch(q.path, q.method, q.body); } catch { offline = true; break; }
+      try { res = await rawFetch(q.path, q.method, q.body, q.token || token); } catch { offline = true; break; }
       offline = false;
       if (res.status === 401 || res.status >= 500) break;
       if (!res.ok) {
@@ -130,26 +133,50 @@ function applyLocal({ path, body: b }) {
 
 function loadState(raw) {
   S = indexState(raw);
-  for (const q of QUEUE) applyLocal(q);
-  ALERTS = computeAlerts(S);
+  me = S.me?.id || '';
+  for (const q of QUEUE) if (!q.token || q.token === token) applyLocal(q);
+  ALERTS = myScopeAlerts();
+}
+
+// Van responsibles only see alerts about their own van or addressed to them
+function myScopeAlerts() {
+  const all = computeAlerts(S);
+  const p = S.me;
+  if (!p || p.role !== 'rep') return all;
+  const mine = (a) => (a.vanId && a.vanId === p.van_id) || a.who === p.name;
+  const out = all.filter(mine);
+  out.snoozed = (all.snoozed || []).filter(mine);
+  return out;
+}
+
+async function loadPeople() {
+  try { PEOPLE = await (await fetch('/api/people-public')).json(); } catch { PEOPLE = null; }
+  render();
+}
+
+function logout() {
+  token = ''; me = ''; S = null; loginFor = null; needLogin = true;
+  for (const k of ['fv_token', 'fv_state', 'fv_drafts']) localStorage.removeItem(k);
+  L = null; R = null;
+  loadPeople();
 }
 
 async function refresh(quiet = true) {
+  if (needLogin) { if (!PEOPLE) loadPeople(); else render(); return; }
   if (QUEUE.length && navigator.onLine) await flushQueue();
   try {
     const res = await rawFetch('/api/state', 'GET');
-    if (res.status === 401) { needPin = true; render(); return; }
+    if (res.status === 401) { logout(); return; }
     if (!res.ok) throw new Error('Could not load data');
     const text = await res.text();
     loadState(JSON.parse(text));
     try { localStorage.setItem('fv_state', text); } catch { /* storage full: offline copy skipped */ }
     offline = false;
-    needPin = false;
     render();
   } catch (e) {
     offline = true;
     if (S) render();
-    else if (!needPin) renderError('No connection and no saved copy on this phone yet. Open the app once with signal.');
+    else renderError('No connection and no saved copy on this phone yet. Open the app once with signal.');
     if (!quiet) toast('No connection', true);
   }
 }
@@ -207,6 +234,8 @@ const ICONS = {
   admin: '<circle cx="12" cy="12" r="3"/><path d="M19 12l2-1-2-4-2 1-2-1-1-2h-4l-1 2-2 1-2-1-2 4 2 1v0l-2 1 2 4 2-1 2 1 1 2h4l1-2 2-1 2 1 2-4z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
   down: '<path d="M12 4v12M6 11l6 6 6-6M4 20h16"/>',
+  low: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/>',
   truck: '<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M6 10h5"/>',
 };
 function icon(name) {
@@ -268,7 +297,8 @@ const unitLabel = (it, n) => (it.unit === 'box' ? (n === 1 ? 'box' : 'boxes') : 
 const fmtQ = (it, n) => `${Math.round(Number(n) * 10) / 10}${unitLabel(it, n) ? ' ' + unitLabel(it, n) : ''}`;
 const langPills = (langs) => (langs || []).map((l) => h('span', { class: 'pill lang' }, l));
 const locName = (id) => (id ? S.loc[id]?.name || id : 'Supplier');
-const person = () => S?.people.find((p) => p.id === me);
+const person = () => (S?.me ? S.people.find((p) => p.id === S.me.id) || S.me : null);
+const role = () => person()?.role || 'rep';
 const myName = () => person()?.name || 'Someone';
 const sevPill = (s) => h('span', { class: `pill ${s}` }, s === 'red' ? 'Urgent' : s === 'amber' ? 'Soon' : 'Reminder');
 
@@ -283,15 +313,16 @@ window.addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz
 
 function render() {
   const app = document.getElementById('app');
-  if (needPin) return app.replaceChildren(pinView());
-  if (!S) return;
-  if (!person()) return app.replaceChildren(pickerView());
+  if (needLogin) return app.replaceChildren(loginFor ? loginView(loginFor) : pickerView());
+  if (!S || !person()) return;
   const y = window.scrollY;
   const r = route();
+  if (!allowedPages().includes(r.page === 'van' ? 'vans' : r.page)) r.page = 'home';
   const pages = { home: homeView, dashboard: dashboardView, van: vanView, vans: vanView, stock: stockView, log: logView,
-    report: reportView, alerts: alertsView, fairs: fairsView, history: historyView, inbox: inboxView, admin: adminView, restocks: restocksView };
+    report: reportView, alerts: alertsView, fairs: fairsView, history: historyView, inbox: inboxView, admin: adminView, restocks: restocksView,
+    lowstock: lowStockView, packing: packingView };
   const view = (pages[r.page] || homeView)(r.arg);
-  const wide = ['dashboard', 'stock', 'history', 'admin', 'fairs'].includes(r.page);
+  const wide = ['dashboard', 'stock', 'history', 'admin', 'fairs', 'lowstock', 'packing'].includes(r.page);
   app.replaceChildren(...[topbar(), syncBanner(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page)].filter(Boolean));
   window.scrollTo(0, y);
   try { localStorage.setItem('fv_drafts', JSON.stringify({ L, R })); } catch { /* ignore */ }
@@ -328,19 +359,27 @@ function topbar() {
     h('a', { class: 'brand', href: '#/' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')),
     h('div', { class: 'spacer' }),
     h('a', { class: 'chip-btn bell', href: '#/inbox', 'aria-label': `Inbox, ${n} unread` }, icon('bell'), n ? h('span', { class: 'badge' }, n) : null),
-    h('button', { class: 'chip-btn', onclick: () => { me = ''; localStorage.removeItem('fv_me'); render(); } }, icon('user'), myName()));
+    h('button', { class: 'chip-btn', onclick: () => { if (confirm(`Log out ${myName()}?${QUEUE.length ? ` ${QUEUE.length} entries still sync in the background.` : ''}`)) logout(); } }, icon('user'), myName()));
 }
 
 const NAV = [
-  ['dashboard', 'Dashboard', 'dash'], ['home', 'Home', 'home'], ['vans', 'Vans', 'van'], ['stock', 'Stock', 'stock'],
+  ['dashboard', 'Dashboard', 'dash'], ['lowstock', 'Low stock', 'low'], ['home', 'Home', 'home'], ['vans', 'Vans', 'van'], ['stock', 'Stock', 'stock'],
   ['log', 'Log movement', 'log'], ['report', 'After-fair report', 'report'], ['alerts', 'Alerts', 'alert'],
-  ['restocks', 'Restocks', 'truck'], ['fairs', 'Fairs', 'fairs'], ['history', 'History', 'history'], ['inbox', 'Inbox', 'bell'], ['admin', 'Admin', 'admin'],
+  ['restocks', 'Restocks', 'truck'], ['fairs', 'Fairs', 'fairs'], ['history', 'History', 'history'], ['inbox', 'Inbox', 'bell'],
+  ['packing', 'Packing list', 'list'], ['admin', 'Admin', 'admin'],
 ];
+const ROLE_PAGES = {
+  rep: ['home', 'vans', 'log', 'report', 'alerts', 'restocks', 'history', 'inbox'],
+  ops: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'fairs', 'history', 'inbox', 'admin'],
+  admin: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'fairs', 'history', 'inbox', 'packing', 'admin'],
+};
+const allowedPages = () => ROLE_PAGES[role()] || ROLE_PAGES.rep;
 function sideNav(page) {
   const cur = page === 'van' ? 'vans' : page;
-  return h('nav', { class: 'side' }, NAV.map(([id, label, ic], i) => [
-    i === 4 || i === 8 ? h('div', { class: 'sep' }) : null,
-    h('a', { href: `#/${id}`, class: cur === id ? 'on' : '' }, icon(ic), label,
+  const ok = allowedPages();
+  return h('nav', { class: 'side' }, NAV.filter(([id]) => ok.includes(id)).map(([id, label, ic]) => [
+    ['log', 'restocks', 'packing'].includes(id) ? h('div', { class: 'sep' }) : null,
+    h('a', { href: `#/${id}`, class: cur === id ? 'on' : '' }, icon(ic), id === 'vans' && role() === 'rep' ? 'My van' : label,
       id === 'alerts' && ALERTS.filter((a) => a.severity === 'red').length ? h('span', { class: 'count' }, ALERTS.filter((a) => a.severity === 'red').length) : null,
       id === 'inbox' && unread() ? h('span', { class: 'count' }, unread()) : null,
       id === 'restocks' && pendingRestocks().length ? h('span', { class: 'count' }, pendingRestocks().length) : null),
@@ -349,36 +388,45 @@ function sideNav(page) {
 function bottomNav(page) {
   const cur = page === 'van' ? 'vans' : page;
   const mine = myAlerts().filter((a) => a.severity !== 'info').length;
-  return h('nav', { class: 'bottomnav' }, [['home', 'Home', 'home'], ['vans', 'Vans', 'van'], ['log', 'Log', 'log'], ['report', 'Report', 'report'], ['alerts', 'Alerts', 'alert']]
+  return h('nav', { class: 'bottomnav' }, [['home', 'Home', 'home'], ['vans', role() === 'rep' ? 'My van' : 'Vans', 'van'], ['log', 'Log', 'log'], ['report', 'Report', 'report'], ['alerts', 'Alerts', 'alert']]
     .map(([id, label, ic]) => h('a', { href: `#/${id}`, class: cur === id ? 'on' : '' }, icon(ic), label,
       id === 'alerts' && mine ? h('span', { class: 'count' }, mine) : null)));
 }
 
-// ============================================================ picker + pin
-function pinView() {
-  const input = h('input', { class: 'in', type: 'password', inputmode: 'numeric', autocomplete: 'off', placeholder: '••••', 'aria-label': 'Team PIN' });
+// ============================================================ login: name, then personal PIN
+const ROLE_LABEL = { rep: 'Van responsible', ops: 'Sales ops', admin: 'Admin' };
+function brandBlock() { return h('div', { class: 'brand' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')); }
+
+function pickerView() {
+  if (!PEOPLE) return h('div', { class: 'picker' }, brandBlock(), h('h1', null, 'Loading…'),
+    h('button', { class: 'btn primary', onclick: loadPeople }, 'Try again'));
+  return h('div', { class: 'picker' }, brandBlock(),
+    h('h1', null, 'Who are you?'),
+    h('p', { class: 'muted' }, 'Pick your name, then enter your PIN. This phone stays logged in.'),
+    h('div', { class: 'people' }, PEOPLE.map((p) => h('button', { onclick: () => { loginFor = p; render(); } },
+      p.name, h('small', null, [ROLE_LABEL[p.role] || p.role, p.has_pin || p.role === 'admin' ? '' : ' · no PIN yet'].join(''))))));
+}
+
+function loginView(p) {
+  const input = h('input', { class: 'in', type: 'password', inputmode: 'numeric', autocomplete: 'current-password', placeholder: '••••', 'aria-label': `PIN for ${p.name}`, maxlength: 8 });
+  const msg = h('p', { class: 'muted', style: 'min-height:24px' }, window.__PREVIEW__ ? 'Preview: any PIN works.' : p.has_pin || p.role === 'admin' ? '' : 'You have no PIN yet. Ask Alix to set one.');
   const submit = async () => {
-    localStorage.setItem('fv_pin', input.value.trim());
-    needPin = false;
-    await refresh(false);
+    msg.textContent = 'Checking…';
+    try {
+      const res = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ personId: p.id, pin: input.value.trim() }) });
+      const data = await res.json();
+      if (!res.ok) { msg.textContent = data.error || 'Wrong PIN'; input.value = ''; input.focus(); return; }
+      token = data.token; localStorage.setItem('fv_token', token);
+      needLogin = false; loginFor = null; window.__H = '#/'; if (!window.__PREVIEW__) location.hash = '#/';
+      await refresh(false);
+    } catch { msg.textContent = 'No connection. Log in once with signal.'; }
   };
   input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
   setTimeout(() => input.focus(), 50);
-  return h('div', { class: 'picker' },
-    h('div', { class: 'brand' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')),
-    h('h1', null, 'Team PIN'), h('p', { class: 'muted' }, 'Ask Julia or Alix. You only enter it once on this phone.'),
-    input, h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: submit }, 'Continue'));
-}
-
-function pickerView() {
-  const roleLabel = { rep: 'Sales rep', ops: 'Sales ops', admin: 'Marketing & admin' };
-  return h('div', { class: 'picker' },
-    h('div', { class: 'brand' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')),
-    h('h1', null, 'Who are you?'),
-    h('p', { class: 'muted' }, 'Pick your name. This phone will remember it.'),
-    h('div', { class: 'people' }, S.people.map((p) => h('button', {
-      onclick: () => { me = p.id; localStorage.setItem('fv_me', p.id); location.hash = '#/'; render(); },
-    }, p.name, h('small', null, [roleLabel[p.role] || p.role, p.van_id ? ' · ' + locName(p.van_id) : ''].join(''))))));
+  return h('div', { class: 'picker' }, brandBlock(),
+    h('h1', null, `Hi ${p.name}`), msg, input,
+    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: submit }, 'Log in'),
+    h('button', { class: 'btn block', style: 'margin-top:10px;background:transparent;color:#fff;border-color:#333', onclick: () => { loginFor = null; render(); } }, 'Not me'));
 }
 
 // ============================================================ home (mobile)
@@ -453,18 +501,19 @@ function alertCard(a, compact = false) {
     const donor = S.holders.find((h_) => h_.id !== S.loc[a.vanId].home_holder_id && qtyAt(S, h_.id, a.itemId, a.lang) >= a.short);
     actions.push(h('button', { class: 'btn sm primary', onclick: () => startLog({ type: 'received', itemId: a.itemId, lang: a.lang, qty: a.short, from: donor?.id || 'brainlog', to: S.loc[a.vanId].home_holder_id || a.vanId, step: 3 }) }, 'Log shipment'));
   }
-  if (a.kind === 'reorder' || a.kind === 'holder_low') actions.push(h('button', { class: 'btn sm', onclick: () => snooze(a, 7) }, 'Ordered, hide 7 days'));
+  const canSnooze = role() !== 'rep';
+  if (canSnooze && (a.kind === 'reorder' || a.kind === 'holder_low')) actions.push(h('button', { class: 'btn sm', onclick: () => snooze(a, 7) }, 'Ordered, hide 7 days'));
   if (a.kind === 'kit') actions.push(h('a', { class: 'btn sm primary', href: `#/van/${a.vanId}` }, 'Open checklist'));
   if (a.kind === 'stock_check') {
     const hid = a.key.split(':')[1];
     actions.push(h('button', { class: 'btn sm primary', onclick: () => stockCheckSheet(hid) }, 'Do stock check'));
   }
-  if (a.kind === 'conflict') actions.push(h('a', { class: 'btn sm', href: '#/fairs' }, 'Open fairs'));
+  if (a.kind === 'conflict' && canSnooze) actions.push(h('a', { class: 'btn sm', href: '#/fairs' }, 'Open fairs'));
   const rs = a.restockId ? S.restocks.find((r) => r.id === a.restockId) : null;
   if (rs && a.kind === 'restock_address') actions.push(h('button', { class: 'btn sm primary', onclick: () => restockSheet(rs) }, 'Confirm address'));
   if (rs && a.kind === 'restock_failed') actions.push(h('button', { class: 'btn sm primary', onclick: () => act(() => api(`/api/restocks/${rs.id}/reopen`, 'POST', { by: myName() })).then(() => restockSheet(S.restocks.find((x) => x.id === rs.id))) }, 'Fix and retry'));
   if (rs && a.kind === 'restock_sent') actions.push(h('button', { class: 'btn sm primary', onclick: () => deliveredSheet(rs) }, 'Mark delivered'), odooLink(rs));
-  if (!['stock_check', 'restock_address', 'restock_sent'].includes(a.kind)) actions.push(h('button', { class: 'btn sm ghost', onclick: () => snooze(a, 3) }, 'Snooze 3 days'));
+  if (canSnooze && !['stock_check', 'restock_address', 'restock_sent'].includes(a.kind)) actions.push(h('button', { class: 'btn sm ghost', onclick: () => snooze(a, 3) }, 'Snooze 3 days'));
   return h('div', { class: `card alert ${a.severity}${compact ? ' compact' : ''}` },
     h('div', { class: 'row' }, h('div', { class: 'title grow' }, a.title), compact ? null : sevPill(a.severity)),
     a.detail ? h('div', { class: 'detail' }, a.detail) : null,
@@ -501,8 +550,13 @@ function alertsView() {
 }
 
 // ============================================================ van checklist
+function noVan() {
+  return h('div', { class: 'empty' }, 'No van is linked to you yet. Ask Alix to assign your van in Admin → People.');
+}
+
 function vanView(arg) {
   const p = person();
+  if (!S.vans.length) return noVan();
   const vanId = S.loc[arg]?.kind === 'van' ? arg : p.van_id || S.vans[0].id;
   const van = S.loc[vanId];
   const f = nextFair(S, vanId);
@@ -541,7 +595,7 @@ function kitRow(van, it) {
     const row = { van_id: van.id, item_id: it.id, status: next, count: k.count ?? null };
     S.kitIndex[`${van.id}|${it.id}`] = { ...k, ...row };
     S.vanKit = [...S.vanKit.filter((r) => !(r.van_id === van.id && r.item_id === it.id)), row];
-    ALERTS = computeAlerts(S);
+    ALERTS = myScopeAlerts();
     render();
     buzz();
     api('/api/kit', 'POST', { vanId: van.id, itemId: it.id, status: next, by: myName() }).then((r) => (r?.queued ? render() : refresh())).catch((e) => toast(e.message, true));
@@ -627,6 +681,7 @@ function defaultsFor(type) {
 }
 
 function logView() {
+  if (!S.vans.length) return noVan();
   if (!L) L = { step: 1, qty: 1, lang: '', note: '', q: '', ...defaultsFor('loaded') };
   const steps = h('div', { class: 'steps' }, [1, 2, 3].map((n) => h('span', { class: n <= L.step ? 'on' : '' })));
   const back = L.step > 1 ? h('button', { class: 'btn sm ghost', onclick: () => { L.step--; render(); } }, '← Back') : null;
@@ -767,6 +822,7 @@ function reportLines(vanId, fair) {
 
 function reportView() {
   const p = person();
+  if (!S.vans.length) return noVan();
   if (!R) R = reportDefaults(p.van_id || S.vans[0].id);
   const fair = S.fair[R.fairId];
   const lines = reportLines(R.vanId, fair);
@@ -942,6 +998,141 @@ function restocksView() {
     S.config && !S.config.odooConnected ? h('div', { class: 'warn', style: 'margin-bottom:12px' }, 'Odoo is not connected yet: confirmed restocks will show an error until the Odoo secrets are set.') : null,
     open.length ? open.map(restockCard) : h('div', { class: 'empty' }, 'No open restocks'),
     done.length ? [h('h2', null, 'Done'), done.slice(0, 15).map(restockCard)] : null);
+}
+
+// ============================================================ packing list editor (admin)
+function packingView() {
+  const vans = S.vans;
+  const cellVal = (it, vanId) => {
+    const ov = it.min_overrides || {};
+    if (!Object.prototype.hasOwnProperty.call(ov, vanId)) return '';
+    return ov[vanId] === null ? '✓' : String(ov[vanId]);
+  };
+  const parse = (v) => {
+    v = String(v).trim().toLowerCase();
+    if (v === '') return { reset: true };
+    if (['✓', 'y', 'yes', 'v'].includes(v)) return { value: null };
+    if (['-', '–', 'x', 'no', 'n/a', 'na'].includes(v)) return { value: 0 };
+    const n = Number(v.replace(',', '.'));
+    return Number.isNaN(n) || n < 0 ? { bad: true } : { value: n };
+  };
+  const save = async (it, patch, el) => {
+    el.classList.add('saving');
+    try {
+      await api('/api/items', 'PUT', { id: it.id, ...patch });
+      Object.assign(it, patch);
+      S.item[it.id] = it;
+      ALERTS = myScopeAlerts();
+      el.classList.remove('saving'); el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 900);
+    } catch (e) { el.classList.remove('saving'); toast(e.message, true); }
+  };
+  const minCell = (it, vanId) => {
+    const def = it.min_default;
+    const inp = h('input', { class: 'cellin', value: cellVal(it, vanId), placeholder: def === null || def === undefined ? '·' : def === 0 ? '–' : String(def), 'aria-label': `${it.name} ${vanId ? S.loc[vanId].name : 'default'}`, inputmode: 'decimal' });
+    const m = minFor(it, vanId);
+    if (!m.needed) inp.classList.add('off');
+    inp.addEventListener('change', () => {
+      const p = parse(inp.value);
+      if (p.bad) { toast('Use a number, 0 for not needed, ✓ for needed without minimum, or leave empty for the default', true); inp.value = cellVal(it, vanId); return; }
+      const ov = { ...(it.min_overrides || {}) };
+      if (p.reset) delete ov[vanId]; else ov[vanId] = p.value;
+      inp.classList.toggle('off', p.value === 0 || (p.reset && it.min_default === 0));
+      save(it, { min_overrides: ov }, inp);
+    });
+    return h('td', { class: 'num' }, inp);
+  };
+  const defCell = (it) => {
+    const inp = h('input', { class: 'cellin def', value: it.min_default ?? '', placeholder: '·', inputmode: 'decimal', 'aria-label': `${it.name} default` });
+    inp.addEventListener('change', () => {
+      const v = inp.value.trim();
+      const n = v === '' ? null : Number(v.replace(',', '.'));
+      if (n !== null && (Number.isNaN(n) || n < 0)) { toast('Default must be a number or empty', true); inp.value = it.min_default ?? ''; return; }
+      save(it, { min_default: n }, inp);
+      render();
+    });
+    return h('td', { class: 'num' }, inp);
+  };
+  const items = activeItems(S);
+  const noMin = items.filter((i) => i.type === 'consumable' && i.tracked && i.min_default == null && !Object.values(i.min_overrides || {}).some((v) => v > 0));
+  return h('div', null,
+    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Packing list'), h('button', { class: 'btn primary sm', onclick: () => itemSheet(null) }, '+ Add item')),
+    h('div', { class: 'card', style: 'margin-bottom:12px' },
+      h('div', { class: 'small' }, h('strong', null, 'How to fill it: '), 'Default applies to every van. In a van column: a number overrides it, ', h('strong', null, '0'), ' = not needed in that van, ', h('strong', null, '✓'), ' = needed without minimum, empty = use the default. For kit the number is how many must be packed; for consumables it is the minimum per fair (per language for brochures, catalogues and magazines). Changes save as you leave the cell.'),
+      noMin.length ? h('div', { class: 'warn' }, `No minimum yet, so no alerts or restocks: ${noMin.map((i) => i.name).join(', ')}`) : null),
+    h('div', { class: 'tablewrap tall' }, h('table', { class: 't packing' },
+      h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', null, 'Type'), h('th', { class: 'num' }, 'Default'), vans.map((v) => h('th', { class: 'num van' }, v.name)), h('th', null, 'Contact'), h('th', null, 'Odoo'))),
+      h('tbody', null, CATEGORIES.map((c) => {
+        const g = items.filter((i) => i.category === c.id);
+        return [h('tr', { class: 'grp' }, h('td', { colspan: vans.length + 5 }, h('div', { class: 'row' }, h('span', { class: 'grow' }, c.name),
+          h('button', { class: 'btn sm ghost', style: 'min-height:28px;text-transform:none;letter-spacing:0', onclick: () => { ui.adminCat = c.id; itemSheet(null); } }, '+ Add')))),
+          g.map((it) => h('tr', null,
+            h('td', { class: 'click', onclick: () => itemSheet(it), title: 'Edit everything about this item' },
+              h('div', { class: 'name' }, it.name, it.by_language ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'per language') : null),
+              it.note ? h('div', { class: 'small muted', style: 'white-space:normal;max-width:340px' }, it.note) : null),
+            h('td', null, it.tracked ? (it.type === 'kit' ? 'Kit' : `Consumable${it.unit !== 'pcs' ? ' · ' + it.unit : ''}`) : 'Not tracked'),
+            it.tracked ? defCell(it) : h('td'),
+            vans.map((v) => (it.tracked ? minCell(it, v.id) : h('td'))),
+            h('td', null, it.contact),
+            h('td', null, it.auto_order ? h('span', { class: 'pill y' }, 'Auto restock') : '')))];
+      })))),
+    h('p', { class: 'small muted' }, 'Click an item name to edit its details, unit, weight, Odoo mapping or remove it.'));
+}
+
+// ============================================================ low stock overview (Julia)
+function lowStockView() {
+  const today = todayISO();
+  const horizon = setting(S, 'horizon_days', 30);
+  const holders = S.holders, vans = S.vans;
+  const fairsIn = Object.fromEntries(vans.map((v) => [v.id, upcomingFairs(S, v.id, today).filter((f) => daysBetween(today, f.start_date) <= horizon)]));
+  const rows = [];
+  for (const it of activeItems(S).filter((i) => i.type === 'consumable' && i.tracked)) {
+    for (const lang of it.by_language ? LANGS : ['']) {
+      let need = 0, inVans = 0, belowMin = [];
+      for (const v of vans) {
+        const m = minFor(it, v.id);
+        const fs = fairsIn[v.id].filter((f) => !lang || f.languages.includes(lang));
+        const q = qtyAt(S, v.id, it.id, lang);
+        if (!m.needed || !m.min) continue;
+        if (fs.length) {
+          need += fs.length * Math.max(m.min, Number(it.usage_per_fair) || 0);
+          inVans += q;
+          if (q < m.min) belowMin.push(v.id);
+        }
+      }
+      const inHolders = holders.reduce((t, x) => t + qtyAt(S, x.id, it.id, lang), 0);
+      const gap = Math.max(0, need - inVans - inHolders);
+      const onOrder = vans.some((v) => S.restockIndex?.[`${v.id}|${it.id}|${lang}`]);
+      const status = gap > 0 ? 'red' : belowMin.length ? 'amber' : 'ok';
+      if (need === 0 && !belowMin.length && !ui.lowAll) continue;
+      rows.push({ it, lang, need, inVans, inHolders, gap, belowMin, onOrder, status });
+    }
+  }
+  const order = { red: 0, amber: 1, ok: 2 };
+  rows.sort((a, b) => order[a.status] - order[b.status] || a.it.sort - b.it.sort);
+  const shown = ui.lowAll ? rows : rows.filter((r) => r.status !== 'ok');
+  const checks = ALERTS.filter((a) => a.kind === 'stock_check');
+  const tile = (n, label, cls) => h('div', { class: `card c3 tile-stat ${cls}` }, h('div', { class: 'big' }, String(n)), h('div', { class: 'small' }, label));
+  return h('div', null,
+    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Low stock'), exportButtons(['stock', 'alerts'])),
+    h('p', { class: 'small muted', style: 'margin-top:-6px' }, `Needs are for every fair in the next ${horizon} days (one fair's use each, at least the van minimum). Gap = what holders and vans together can't cover: order it from the supplier.`),
+    h('div', { class: 'dash', style: 'margin-bottom:14px' },
+      tile(rows.filter((r) => r.status === 'red').length, 'to order from suppliers', 'red'),
+      tile(rows.reduce((t, r) => t + r.belowMin.length, 0), 'van lines below minimum', 'amber'),
+      tile(pendingRestocks().length, 'restocks waiting for an address', pendingRestocks().length ? 'amber' : ''),
+      tile(checks.length, 'stock checks due', checks.length ? 'amber' : '')),
+    h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!ui.lowAll, onchange: (e) => { ui.lowAll = e.target.checked; render(); } }), 'Show items that are fine too'),
+      checks.length ? h('div', { class: 'row wrap grow', style: 'justify-content:flex-end' }, checks.map((a) => h('button', { class: 'btn sm', onclick: () => stockCheckSheet(a.key.split(':')[1]) }, a.title))) : null),
+    shown.length ? h('div', { class: 'tablewrap' }, h('table', { class: 't' },
+      h('thead', null, h('tr', null, h('th', null, 'Item'), holders.map((x) => h('th', { class: 'num' }, x.name)), vans.map((v) => h('th', { class: 'num van' }, v.name)),
+        h('th', { class: 'num' }, `Need ${horizon}d`), h('th', { class: 'num' }, 'Gap'), h('th', null, 'Action'))),
+      h('tbody', null, shown.map((r) => h('tr', null,
+        h('td', null, h('span', { class: `dot-s ${r.status}` }), r.it.name, r.lang ? [' ', h('span', { class: 'pill lang' }, r.lang)] : null),
+        holders.map((x) => { const q = qtyAt(S, x.id, r.it.id, r.lang); return h('td', { class: 'num click', style: q ? '' : 'color:var(--grey-3)', onclick: () => consSheet(x.id, r.it, r.lang) }, q ? fmtQ(r.it, q) : '·'); }),
+        vans.map((v) => { const q = qtyAt(S, v.id, r.it.id, r.lang); const low = r.belowMin.includes(v.id); return h('td', { class: `num van click`, style: low ? 'color:var(--red)' : q ? '' : 'color:var(--grey-3)', onclick: () => consSheet(v.id, r.it, r.lang) }, q ? fmtQ(r.it, q) : low ? '0' : '·'); }),
+        h('td', { class: 'num' }, r.need ? fmtQ(r.it, r.need) : '·'),
+        h('td', { class: 'num', style: r.gap ? 'color:var(--red)' : '' }, r.gap ? fmtQ(r.it, r.gap) : '·'),
+        h('td', { class: 'wrap small' }, r.gap ? `Order from supplier → ${r.it.contact}` : r.onOrder ? 'Restock open' : r.belowMin.length ? `Load / ship to ${r.belowMin.map((id) => S.loc[id].name).join(', ')}` : 'OK')))))) : h('div', { class: 'empty' }, 'Nothing low for the fairs coming up. 👌'));
 }
 
 // ============================================================ stock per holder
@@ -1163,7 +1354,7 @@ function exportButtons(tables) {
   const names = { stock: 'Stock', van_kit: 'Van kit', movements: 'Movements', reports: 'Reports', alerts: 'Alerts', fairs: 'Fairs', items: 'Items' };
   const dl = async (t, semi) => {
     try {
-      const res = await fetch(`/api/export/${t}${semi ? '?sep=semicolon' : ''}`, { headers: { 'x-team-pin': pin() } });
+      const res = await fetch(`/api/export/${t}${semi ? '?sep=semicolon' : ''}`, { headers: authHeader() });
       if (!res.ok) throw new Error('Export failed');
       const blob = await res.blob();
       const a = h('a', { href: URL.createObjectURL(blob), download: `ahooga-${t}-${todayISO()}.csv` });
@@ -1177,7 +1368,8 @@ function exportButtons(tables) {
 
 // ============================================================ admin
 function adminView() {
-  const tabs = [['items', 'Items'], ['locations', 'Vans & holders'], ['people', 'People'], ['settings', 'Settings']];
+  const tabs = [['items', 'Items'], ['locations', 'Vans & holders'], ['people', 'People'], ['settings', 'Settings']].filter(([id]) => role() === 'admin' || id === 'locations');
+  if (!tabs.some(([id]) => id === ui.adminTab)) ui.adminTab = tabs[0][0];
   const body = { items: adminItems, locations: adminLocations, people: adminPeople, settings: adminSettings }[ui.adminTab]();
   return h('div', null, h('h1', null, 'Admin'),
     h('div', { class: 'chips', style: 'margin-bottom:14px' }, tabs.map(([id, n]) => h('button', { class: ui.adminTab === id ? 'on' : '', onclick: () => { ui.adminTab = id; render(); } }, n))), body);
@@ -1339,7 +1531,7 @@ function adminPeople() {
     h('p', { class: 'small muted' }, 'People with “Notify” and an email get after-fair reports, new alerts and the weekly digest by email.'),
     h('div', { class: 'list' }, S.people.map((p) => h('div', { class: 'li tap', onclick: () => personSheet(p) },
       h('div', { class: 'grow' }, h('div', { class: 'name' }, p.name, p.notify ? h('span', { class: 'pill y', style: 'margin-left:6px' }, 'Notify') : null),
-        h('div', { class: 'sub' }, [p.role, p.location_id ? locName(p.location_id) : null, p.van_id ? locName(p.van_id) : null, p.email].filter(Boolean).join(' · '))),
+        h('div', { class: 'sub' }, [ROLE_LABEL[p.role] || p.role, p.location_id ? locName(p.location_id) : null, p.van_id ? locName(p.van_id) : null, p.email, p.has_pin ? 'PIN set' : 'no PIN'].filter(Boolean).join(' · '))),
       h('span', { class: 'muted' }, '›')))),
     h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: () => personSheet(null) }, '+ Add person'));
 }
@@ -1348,23 +1540,31 @@ function personSheet(p) {
   const isNew = !p;
   const d = p || { name: '', role: 'rep', location_id: null, van_id: null, email: '', notify: false, sort: S.people.length + 1 };
   const name = h('input', { class: 'in', value: d.name });
-  const role = h('select', { class: 'in' }, [['rep', 'Sales rep'], ['ops', 'Sales ops'], ['admin', 'Admin']].map(([v, n]) => h('option', { value: v, selected: v === d.role }, n)));
+  const roleSel = h('select', { class: 'in' }, [['rep', 'Van responsible / rep (own van only)'], ['ops', 'Sales ops (all vans, stock, fairs)'], ['admin', 'Admin (everything)']].map(([v, n]) => h('option', { value: v, selected: v === d.role }, n)));
   const loc = h('select', { class: 'in' }, [['', 'None'], ...S.holders.map((x) => [x.id, x.name])].map(([v, n]) => h('option', { value: v, selected: v === (d.location_id || '') }, n)));
   const van = h('select', { class: 'in' }, [['', 'None'], ...S.vans.map((x) => [x.id, x.name])].map(([v, n]) => h('option', { value: v, selected: v === (d.van_id || '') }, n)));
   const email = h('input', { class: 'in', type: 'email', value: d.email || '', placeholder: 'name@ahooga.bike' });
   const notify = h('input', { type: 'checkbox', checked: d.notify });
+  const pinIn = h('input', { class: 'in grow', type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'New PIN (4-8 digits)', autocomplete: 'new-password' });
   const close = openSheet(isNew ? 'Add person' : d.name,
     h('label', { class: 'f' }, 'Name'), name,
-    h('label', { class: 'f' }, 'Role'), role,
+    h('label', { class: 'f' }, 'Access'), roleSel,
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Holds stock at'), loc), h('div', null, h('label', { class: 'f' }, 'Drives van'), van)),
     h('label', { class: 'f' }, 'Email'), email,
     h('label', { class: 'check' }, notify, 'Notify on reports, alerts and weekly digest'),
+    isNew ? h('p', { class: 'small muted' }, 'Save first, then set a PIN.') : h('div', { class: 'card', style: 'margin-top:12px' },
+      h('div', { class: 'row' }, h('div', { class: 'name grow' }, 'Personal PIN'), h('span', { class: `pill ${d.has_pin ? 'green' : 'amber'}` }, d.has_pin ? 'PIN set' : 'No PIN yet')),
+      h('p', { class: 'small muted' }, 'Give it to them in person. Setting a new PIN logs them out on every phone.'),
+      h('div', { class: 'row' }, pinIn, h('button', { class: 'btn sm dark', onclick: async () => {
+        if (!/^\d{4,8}$/.test(pinIn.value)) return toast('PIN must be 4 to 8 digits', true);
+        if (await act(() => api('/api/people/pin', 'PUT', { id: d.id, pin: pinIn.value }), `PIN set for ${d.name}`)) { pinIn.value = ''; }
+      } }, 'Set PIN'))),
     h('div', { class: 'row', style: 'margin-top:16px' },
       isNew ? null : h('button', { class: 'btn', onclick: async () => { if (confirm(`Remove ${d.name}?`) && await act(() => api(`/api/people/${d.id}`, 'DELETE'), 'Removed')) close(); } }, 'Remove'),
       h('button', { class: 'btn primary grow', onclick: async () => {
         if (!name.value.trim()) return toast('Name is required', true);
         const id = d.id || name.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        if (await act(() => api('/api/people', 'PUT', { id, name: name.value.trim(), role: role.value, location_id: loc.value || null, van_id: van.value || null, email: email.value.trim() || null, notify: notify.checked, sort: d.sort }), 'Saved')) close();
+        if (await act(() => api('/api/people', 'PUT', { id, name: name.value.trim(), role: roleSel.value, location_id: loc.value || null, van_id: van.value || null, email: email.value.trim() || null, notify: notify.checked, sort: d.sort }), 'Saved')) close();
       } }, 'Save')));
 }
 
@@ -1433,7 +1633,7 @@ function odooSettingsCard() {
   const drafts = safeParse(localStorage.getItem('fv_drafts'), {});
   L = drafts.L || null;
   R = drafts.R || null;
-  const cached = safeParse(localStorage.getItem('fv_state'), null);
+  const cached = token ? safeParse(localStorage.getItem('fv_state'), null) : null;
   if (cached) { loadState(cached); render(); }
   refresh(!!cached);
 }
