@@ -1,6 +1,7 @@
 import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
+  RESTOCK_STATUS, OPEN_RESTOCK, odooLine,
 } from './logic.js';
 
 // ============================================================ state
@@ -206,6 +207,7 @@ const ICONS = {
   admin: '<circle cx="12" cy="12" r="3"/><path d="M19 12l2-1-2-4-2 1-2-1-1-2h-4l-1 2-2 1-2-1-2 4 2 1v0l-2 1 2 4 2-1 2 1 1 2h4l1-2 2-1 2 1 2-4z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
   down: '<path d="M12 4v12M6 11l6 6 6-6M4 20h16"/>',
+  truck: '<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M6 10h5"/>',
 };
 function icon(name) {
   const t = document.createElement('template');
@@ -287,7 +289,7 @@ function render() {
   const y = window.scrollY;
   const r = route();
   const pages = { home: homeView, dashboard: dashboardView, van: vanView, vans: vanView, stock: stockView, log: logView,
-    report: reportView, alerts: alertsView, fairs: fairsView, history: historyView, inbox: inboxView, admin: adminView };
+    report: reportView, alerts: alertsView, fairs: fairsView, history: historyView, inbox: inboxView, admin: adminView, restocks: restocksView };
   const view = (pages[r.page] || homeView)(r.arg);
   const wide = ['dashboard', 'stock', 'history', 'admin', 'fairs'].includes(r.page);
   app.replaceChildren(...[topbar(), syncBanner(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page)].filter(Boolean));
@@ -332,15 +334,16 @@ function topbar() {
 const NAV = [
   ['dashboard', 'Dashboard', 'dash'], ['home', 'Home', 'home'], ['vans', 'Vans', 'van'], ['stock', 'Stock', 'stock'],
   ['log', 'Log movement', 'log'], ['report', 'After-fair report', 'report'], ['alerts', 'Alerts', 'alert'],
-  ['fairs', 'Fairs', 'fairs'], ['history', 'History', 'history'], ['inbox', 'Inbox', 'bell'], ['admin', 'Admin', 'admin'],
+  ['restocks', 'Restocks', 'truck'], ['fairs', 'Fairs', 'fairs'], ['history', 'History', 'history'], ['inbox', 'Inbox', 'bell'], ['admin', 'Admin', 'admin'],
 ];
 function sideNav(page) {
   const cur = page === 'van' ? 'vans' : page;
   return h('nav', { class: 'side' }, NAV.map(([id, label, ic], i) => [
-    i === 4 || i === 7 ? h('div', { class: 'sep' }) : null,
+    i === 4 || i === 8 ? h('div', { class: 'sep' }) : null,
     h('a', { href: `#/${id}`, class: cur === id ? 'on' : '' }, icon(ic), label,
       id === 'alerts' && ALERTS.filter((a) => a.severity === 'red').length ? h('span', { class: 'count' }, ALERTS.filter((a) => a.severity === 'red').length) : null,
-      id === 'inbox' && unread() ? h('span', { class: 'count' }, unread()) : null),
+      id === 'inbox' && unread() ? h('span', { class: 'count' }, unread()) : null,
+      id === 'restocks' && pendingRestocks().length ? h('span', { class: 'count' }, pendingRestocks().length) : null),
   ]));
 }
 function bottomNav(page) {
@@ -386,6 +389,7 @@ function homeView() {
   return h('div', null,
     h('h1', null, `Hi ${p.name}`),
     installHint(),
+    myRestocks().map(restockCard),
     h('div', { class: 'grid2' },
       h('button', { class: 'bigbtn y', onclick: () => { L = null; go('#/log'); } }, icon('log'), h('span', null, 'Log movement', h('br'), h('small', null, 'Received, loaded, returned'))),
       h('button', { class: 'bigbtn k', onclick: () => { R = null; go('#/report'); } }, icon('report'), h('span', null, 'After-fair report', h('br'), h('small', null, 'Under a minute')))),
@@ -456,11 +460,15 @@ function alertCard(a, compact = false) {
     actions.push(h('button', { class: 'btn sm primary', onclick: () => stockCheckSheet(hid) }, 'Do stock check'));
   }
   if (a.kind === 'conflict') actions.push(h('a', { class: 'btn sm', href: '#/fairs' }, 'Open fairs'));
-  if (a.kind !== 'stock_check') actions.push(h('button', { class: 'btn sm ghost', onclick: () => snooze(a, 3) }, 'Snooze 3 days'));
+  const rs = a.restockId ? S.restocks.find((r) => r.id === a.restockId) : null;
+  if (rs && a.kind === 'restock_address') actions.push(h('button', { class: 'btn sm primary', onclick: () => restockSheet(rs) }, 'Confirm address'));
+  if (rs && a.kind === 'restock_failed') actions.push(h('button', { class: 'btn sm primary', onclick: () => act(() => api(`/api/restocks/${rs.id}/reopen`, 'POST', { by: myName() })).then(() => restockSheet(S.restocks.find((x) => x.id === rs.id))) }, 'Fix and retry'));
+  if (rs && a.kind === 'restock_sent') actions.push(h('button', { class: 'btn sm primary', onclick: () => deliveredSheet(rs) }, 'Mark delivered'), odooLink(rs));
+  if (!['stock_check', 'restock_address', 'restock_sent'].includes(a.kind)) actions.push(h('button', { class: 'btn sm ghost', onclick: () => snooze(a, 3) }, 'Snooze 3 days'));
   return h('div', { class: `card alert ${a.severity}${compact ? ' compact' : ''}` },
     h('div', { class: 'row' }, h('div', { class: 'title grow' }, a.title), compact ? null : sevPill(a.severity)),
     a.detail ? h('div', { class: 'detail' }, a.detail) : null,
-    compact && a.kind === 'load' ? h('div', { style: 'margin-top:8px' }, actions[0]) : null,
+    compact && ['load', 'restock_address', 'restock_sent'].includes(a.kind) ? h('div', { class: 'row wrap', style: 'margin-top:8px' }, actions.slice(0, 2)) : null,
     h('div', { class: 'row wrap', style: 'margin-top:10px' },
       a.who ? h('span', { class: 'pill y' }, `→ ${CONTACTS[a.who] || a.who}`) : null,
       it?.note && !compact ? h('span', { class: 'pill info' }, it.note.length > 40 ? it.note.slice(0, 40) + '…' : it.note) : null),
@@ -818,6 +826,124 @@ function reportView() {
     h('div', { class: 'sticky-bottom' }, h('button', { class: 'btn primary block', style: 'min-height:60px;font-size:18px', onclick: submit }, 'Send report')));
 }
 
+// ============================================================ restocks (Odoo transfers from BrainLog)
+const COUNTRIES = ['BE', 'DE', 'NL', 'FR', 'LU', 'AT', 'CH', 'UK', 'SE', 'DK', 'IT', 'ES'];
+const pendingRestocks = () => (S.restocks || []).filter((r) => r.status === 'awaiting_address');
+function myRestocks() {
+  const p = person();
+  const open = (S.restocks || []).filter((r) => ['awaiting_address', 'failed'].includes(r.status));
+  return p.role === 'rep' ? open.filter((r) => r.van_id === p.van_id) : open;
+}
+function lineText(l) {
+  const it = S.item[l.itemId];
+  return it ? `${fmtQ(it, l.qty)} ${it.name}${l.lang ? ' ' + l.lang : ''}` : l.itemId;
+}
+function odooLink(r) {
+  const base = S.config?.odooUrl;
+  return base && r.odoo_picking_id ? h('a', { class: 'btn sm ghost', href: `${base.replace(/\/+$/, '')}/odoo/action-stock.action_picking_tree_all/${r.odoo_picking_id}`, target: '_blank', rel: 'noopener' }, `Open ${r.odoo_name || 'in Odoo'}`) : null;
+}
+const addrText = (a) => (a ? [a.name, a.street, [a.zip, a.city].filter(Boolean).join(' '), a.country].filter(Boolean).join(', ') : '');
+
+function restockCard(r) {
+  const van = S.loc[r.van_id], fair = S.fair[r.fair_id];
+  const st = r.status;
+  return h('div', { class: `card alert ${st === 'awaiting_address' || st === 'failed' ? 'red' : ''}`, style: 'margin-bottom:10px' },
+    h('div', { class: 'row' }, h('div', { class: 'title grow' }, `${van?.name}: restock from BrainLog`),
+      h('span', { class: `pill ${st === 'awaiting_address' ? 'y' : st === 'failed' ? 'red' : st === 'sent' ? 'amber' : st === 'delivered' ? 'green' : 'info'}` }, RESTOCK_STATUS[st] || st)),
+    h('div', { class: 'detail' }, (r.lines || []).map(lineText).join(' · ')),
+    h('div', { class: 'small muted', style: 'margin-top:6px' }, [fair ? `For ${fair.name}, ${fmtDate(fair.start_date)}` : null, r.needed_by ? `needed by ${fmtDate(r.needed_by)}` : null].filter(Boolean).join(' · ')),
+    r.address && st !== 'awaiting_address' ? h('div', { class: 'small', style: 'margin-top:6px' }, `Deliver to: ${addrText(r.address)} (confirmed by ${r.confirmed_by || '?'})`) : null,
+    r.error ? h('div', { class: 'warn' }, r.error) : null,
+    h('div', { class: 'row wrap', style: 'margin-top:10px' },
+      st === 'awaiting_address' ? h('button', { class: 'btn sm primary', onclick: () => restockSheet(r) }, 'Confirm delivery address') : null,
+      st === 'failed' ? h('button', { class: 'btn sm primary', onclick: async () => { if (await act(() => api(`/api/restocks/${r.id}/reopen`, 'POST', { by: myName() }))) restockSheet(S.restocks.find((x) => x.id === r.id)); } }, 'Fix and retry') : null,
+      st === 'sent' ? h('button', { class: 'btn sm primary', onclick: () => deliveredSheet(r) }, 'Mark delivered') : null,
+      st === 'sent' ? odooLink(r) : null,
+      ['awaiting_address', 'failed'].includes(st) ? h('button', { class: 'btn sm ghost', onclick: () => { if (confirm('Cancel this restock?')) act(() => api(`/api/restocks/${r.id}/cancel`, 'POST', { by: myName() }), 'Restock cancelled'); } }, 'Not needed') : null));
+}
+
+function restockSheet(r) {
+  if (!r) return;
+  const van = S.loc[r.van_id], fair = S.fair[r.fair_id];
+  const home = S.loc[van?.home_holder_id];
+  const last = (S.restocks || []).filter((x) => x.van_id === r.van_id && x.address && x.id !== r.id).sort((a, b) => b.id - a.id)[0]?.address;
+  const suggestions = [
+    fair && (fair.address?.street || fair.city) ? ['Fair venue', { name: `Ahooga stand · ${fair.name}`, street: fair.address?.street || '', zip: fair.address?.zip || '', city: fair.city || '', country: fair.country || '', phone: '' }] : null,
+    home?.address?.street ? [home.name, { ...home.address, country: home.address.country || home.country }] : null,
+    last ? ['Last used', last] : null,
+  ].filter(Boolean);
+  const F = {};
+  const field = (k, label, attrs = {}) => { F[k] = h('input', { class: 'in', autocomplete: 'off', ...attrs }); return h('div', null, h('label', { class: 'f' }, label), F[k]); };
+  F.country = h('select', { class: 'in' }, h('option', { value: '' }, 'Country'), COUNTRIES.map((c) => h('option', { value: c }, c)));
+  const fill = (a) => { for (const k of ['name', 'street', 'zip', 'city', 'phone']) F[k].value = a[k] || ''; F.country.value = a.country || ''; };
+  const needed = h('input', { class: 'in', type: 'date', value: r.needed_by || '' });
+  const note = h('input', { class: 'in', placeholder: 'e.g. Hall 4, stand B12. Call Daniel on arrival' });
+  const ok = h('input', { type: 'checkbox' });
+  const qtyInputs = (r.lines || []).map((l) => {
+    const it = S.item[l.itemId];
+    const inp = h('input', { class: 'in', type: 'number', inputmode: 'decimal', min: 0, value: l.odooQty, style: 'width:96px;text-align:right' });
+    return { l, inp, el: h('div', { class: 'li' },
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, it?.name || l.itemId, ' ', l.lang ? h('span', { class: 'pill lang' }, l.lang) : null),
+        h('div', { class: 'sub' }, `Need ~${fmtQ(it, l.qty)}${l.odooProductId ? '' : ' · no Odoo product set'}`)),
+      inp, h('span', { class: 'small muted', style: 'width:58px' }, it?.odoo_unit || 'units')) };
+  });
+  const msg = h('div');
+  const close = openSheet(`Restock ${van?.name}`,
+    h('p', { class: 'muted', style: 'margin-top:0' }, `From BrainLog${fair ? ` for ${fair.name} (${fmtDate(fair.start_date)})` : ''}. Vans move, so confirm where it should be delivered every time.`),
+    h('h3', null, 'Order (Odoo units)'), h('div', { class: 'list' }, qtyInputs.map((q) => q.el)),
+    h('h3', { style: 'margin-top:18px' }, 'Delivery address'),
+    suggestions.length ? h('div', { class: 'chips' }, suggestions.map(([label, a]) => h('button', { type: 'button', onclick: (e) => { fill(a); e.target.parentNode.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.target.classList.add('on'); } }, label))) : h('p', { class: 'small muted' }, 'Type the address where the van will be.'),
+    field('name', 'Recipient / site', { placeholder: 'Ahooga stand · name on the parcel' }),
+    field('street', 'Street and number'),
+    h('div', { class: 'grid2' }, field('zip', 'Postcode'), field('city', 'City')),
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Country'), F.country), field('phone', 'Phone on site', { type: 'tel' })),
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Needed by'), needed), h('div', null, h('label', { class: 'f' }, 'Delivery note'), note)),
+    h('label', { class: 'check', style: 'margin-top:12px;align-items:flex-start' }, ok, h('span', null, 'I confirm the van will be at this address on the delivery date')),
+    msg,
+    h('div', { class: 'sticky-bottom', style: 'bottom:0' }, h('button', { class: 'btn primary block', style: 'min-height:56px', onclick: async (e) => {
+      const address = { name: F.name.value.trim(), street: F.street.value.trim(), zip: F.zip.value.trim(), city: F.city.value.trim(), country: F.country.value, phone: F.phone.value.trim(), note: note.value.trim() };
+      if (!address.street || !address.zip || !address.city || !address.country) return toast('Street, postcode, city and country are required', true);
+      if (!ok.checked) return toast('Tick the box to confirm the address', true);
+      if (!navigator.onLine) return toast('Needs signal: Odoo can only be reached online', true);
+      e.target.disabled = true; e.target.textContent = 'Sending to Odoo…';
+      try {
+        const res = await api(`/api/restocks/${r.id}/confirm`, 'POST', { by: myName(), address, confirmed: true, neededBy: needed.value, lines: qtyInputs.map(({ l, inp }) => ({ ...l, odooQty: Number(inp.value) })) });
+        if (res.ok) { toast(`Odoo transfer ${res.odoo?.name || ''} created`); buzz(); close(); }
+        else { msg.replaceChildren(h('div', { class: 'warn' }, `Saved, but Odoo refused it: ${res.error}. Julia has been alerted; fix and retry from Restocks.`)); }
+        await refresh();
+      } catch (err) { toast(err.message, true); }
+      e.target.disabled = false; e.target.textContent = 'Confirm address and create Odoo transfer';
+    } }, 'Confirm address and create Odoo transfer')));
+  if (suggestions.length === 1) fill(suggestions[0][1]);
+}
+
+function deliveredSheet(r) {
+  const van = S.loc[r.van_id];
+  const inputs = (r.lines || []).map((l) => {
+    const it = S.item[l.itemId];
+    const inp = h('input', { class: 'in', type: 'number', inputmode: 'decimal', min: 0, value: l.qty, style: 'width:96px;text-align:right' });
+    return { l, inp, el: h('div', { class: 'li' }, h('div', { class: 'grow name' }, it?.name || l.itemId, ' ', l.lang ? h('span', { class: 'pill lang' }, l.lang) : null), inp, h('span', { class: 'small muted', style: 'width:48px' }, unitLabel(it, 2) || 'pcs')) };
+  });
+  const close = openSheet(`Delivered to ${van?.name}`,
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'What actually arrived? This adds it to the van.'),
+    h('div', { class: 'list' }, inputs.map((x) => x.el)),
+    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: async () => {
+      if (await act(() => api(`/api/restocks/${r.id}/delivered`, 'POST', { by: myName(), lines: inputs.map(({ l, inp }) => ({ itemId: l.itemId, lang: l.lang, qty: Number(inp.value) })) }), `Added to ${van?.name}`)) close();
+    } }, 'Add to van'));
+}
+
+function restocksView() {
+  const list = [...(S.restocks || [])].sort((a, b) => (OPEN_RESTOCK.indexOf(a.status) + 1 || 9) - (OPEN_RESTOCK.indexOf(b.status) + 1 || 9) || b.id - a.id);
+  const open = list.filter((r) => OPEN_RESTOCK.includes(r.status));
+  const done = list.filter((r) => !OPEN_RESTOCK.includes(r.status));
+  return h('div', null,
+    h('h1', null, 'Restocks'),
+    h('p', { class: 'small muted' }, 'Brochures, beers, stickers and tote bags are ordered from BrainLog automatically when a van runs short before a fair. Confirm the delivery address and the draft transfer is created in Odoo for Julia to confirm.'),
+    S.config && !S.config.odooConnected ? h('div', { class: 'warn', style: 'margin-bottom:12px' }, 'Odoo is not connected yet: confirmed restocks will show an error until the Odoo secrets are set.') : null,
+    open.length ? open.map(restockCard) : h('div', { class: 'empty' }, 'No open restocks'),
+    done.length ? [h('h2', null, 'Done'), done.slice(0, 15).map(restockCard)] : null);
+}
+
 // ============================================================ stock per holder
 function stockView() {
   const cols = [...S.holders, ...S.vans];
@@ -906,6 +1032,8 @@ function fairSheet(f) {
   const start = h('input', { class: 'in', type: 'date', value: d.start_date });
   const end = h('input', { class: 'in', type: 'date', value: d.end_date || d.start_date });
   const city = h('input', { class: 'in', value: d.city || '', placeholder: 'City' });
+  const street = h('input', { class: 'in', value: d.address?.street || '', placeholder: 'Venue street and number' });
+  const zip = h('input', { class: 'in', value: d.address?.zip || '', placeholder: 'Postcode' });
   const note = h('textarea', { class: 'in', style: 'min-height:60px' }, d.note || '');
   const langBox = h('div');
   const drawLangs = () => langBox.replaceChildren(h('div', { class: 'chips' }, LANGS.map((l) => h('button', { type: 'button', class: d.languages.includes(l) ? 'on' : '', onclick: () => {
@@ -920,6 +1048,7 @@ function fairSheet(f) {
     h('label', { class: 'f' }, 'Name'), name,
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Start'), start), h('div', null, h('label', { class: 'f' }, 'End'), end)),
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Country'), country), h('div', null, h('label', { class: 'f' }, 'City'), city)),
+    h('label', { class: 'f' }, 'Venue address (suggested for restock deliveries)'), h('div', { class: 'grid2', style: 'grid-template-columns:2fr 1fr' }, street, zip),
     h('label', { class: 'f' }, 'Languages needed'), langBox,
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Van'), van), h('div', null, h('label', { class: 'f' }, 'Status'), status)),
     h('label', { class: 'f' }, 'Note'), note,
@@ -928,7 +1057,7 @@ function fairSheet(f) {
       h('button', { class: 'btn primary grow', onclick: async () => {
         if (!name.value.trim() || !start.value) return toast('Name and start date are required', true);
         if (!d.languages.length) return toast('Pick at least one language', true);
-        const body = { id: d.id, name: name.value.trim(), start_date: start.value, end_date: end.value < start.value ? start.value : end.value, city: city.value, country: country.value, languages: d.languages, van_id: van.value, status: status.value, note: note.value };
+        const body = { id: d.id, name: name.value.trim(), start_date: start.value, end_date: end.value < start.value ? start.value : end.value, city: city.value, country: country.value, languages: d.languages, van_id: van.value, status: status.value, note: note.value, address: { street: street.value.trim(), zip: zip.value.trim() } };
         if (await act(() => api('/api/fairs', 'PUT', body), 'Fair saved')) close();
       } }, 'Save')));
 }
@@ -1070,7 +1199,7 @@ function adminItems() {
     CATEGORIES.filter((c) => ui.adminCat === 'all' || c.id === ui.adminCat).map((c) => {
       const g = items.filter((i) => i.category === c.id);
       return g.length ? [h('h2', null, c.name), h('div', { class: 'list' }, g.map((it) => h('div', { class: 'li tap', onclick: () => itemSheet(it) },
-        h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, it.archived ? h('span', { class: 'pill info', style: 'margin-left:6px' }, 'Removed') : null),
+        h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, it.auto_order ? h('span', { class: 'pill y', style: 'margin-left:6px' }, 'Odoo restock') : null, it.archived ? h('span', { class: 'pill info', style: 'margin-left:6px' }, 'Removed') : null),
           h('div', { class: 'sub' }, [it.type === 'kit' ? 'Kit' : 'Consumable', it.by_language ? 'per language' : null, it.tracked ? minText(it) : 'not tracked', `${it.weight_kg || 0} kg/${it.unit === 'box' ? 'box' : 'pc'}`, `→ ${it.contact}`].filter(Boolean).join(' · '))),
         h('span', { class: 'muted' }, '›'))))] : null;
     }));
@@ -1096,6 +1225,21 @@ function itemSheet(it) {
   const byLang = h('input', { type: 'checkbox', checked: d.by_language });
   const tracked = h('input', { type: 'checkbox', checked: d.tracked });
   const note = h('textarea', { class: 'in', style: 'min-height:60px' }, d.note || '');
+  const autoOrder = h('input', { type: 'checkbox', checked: !!d.auto_order });
+  const factor = num(d.odoo_factor ?? 1);
+  const pack = num(d.odoo_pack ?? 1);
+  const odooUnit = h('input', { class: 'in', value: d.odoo_unit || '', placeholder: 'units' });
+  const prodInputs = {};
+  const odooBox = h('div');
+  const drawProducts = () => {
+    const keys = byLang.checked ? LANGS : [''];
+    odooBox.replaceChildren(h('div', { class: 'grid2', style: `grid-template-columns:repeat(${keys.length},minmax(0,1fr))` }, keys.map((k) => {
+      prodInputs[k] = prodInputs[k] || num((d.odoo_products || {})[k] ?? '', 'id');
+      return h('div', null, h('label', { class: 'f' }, `Odoo product ID${k ? ' ' + k : ''}`), prodInputs[k]);
+    })));
+  };
+  drawProducts();
+  byLang.addEventListener('change', drawProducts);
   const ovRows = S.vans.map((v) => {
     const has = Object.prototype.hasOwnProperty.call(d.min_overrides, v.id);
     const val = d.min_overrides[v.id];
@@ -1117,6 +1261,14 @@ function itemSheet(it) {
     h('label', { class: 'f' }, 'Per van'), ovRows.map((r) => r.el),
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Typical use per fair'), usage), h('div', null, h('label', { class: 'f' }, 'Weight per unit (kg)'), weight)),
     h('label', { class: 'f' }, 'Note'), note,
+    h('h3', { style: 'margin-top:20px' }, 'Odoo restock'),
+    h('label', { class: 'check' }, autoOrder, 'Order from BrainLog automatically when a van runs short (needs address confirmation)'),
+    odooBox,
+    h('div', { class: 'grid2', style: 'grid-template-columns:1fr 1fr 1fr' },
+      h('div', null, h('label', { class: 'f' }, 'Odoo units per app unit'), factor),
+      h('div', null, h('label', { class: 'f' }, 'Round up to'), pack),
+      h('div', null, h('label', { class: 'f' }, 'Odoo unit name'), odooUnit)),
+    h('p', { class: 'small muted' }, 'Example: beers are counted per can here and sold per 6-pack in Odoo, so 1 can = 0.1667.'),
     h('div', { class: 'row', style: 'margin-top:16px' },
       isNew ? null : h('button', { class: 'btn', onclick: async () => {
         if (d.archived) { if (await act(() => api('/api/items', 'PUT', { id: d.id, archived: 0 }), 'Item restored')) close(); }
@@ -1132,7 +1284,9 @@ function itemSheet(it) {
           else if (r.m.value === 'custom' && r.n.value !== '') overrides[r.v.id] = Number(r.n.value);
         }
         const body = { id: d.id, name: name.value.trim(), category: cat.value, type: type.value, contact: contact.value, by_language: byLang.checked, unit: unit.value,
-          box_size: val(boxSize), min_default: val(minDef), min_overrides: overrides, usage_per_fair: val(usage), weight_kg: val(weight) || 0, tracked: tracked.checked, note: note.value, sort: d.sort };
+          box_size: val(boxSize), min_default: val(minDef), min_overrides: overrides, usage_per_fair: val(usage), weight_kg: val(weight) || 0, tracked: tracked.checked, note: note.value, sort: d.sort,
+          auto_order: autoOrder.checked, odoo_factor: val(factor) || 1, odoo_pack: val(pack) || 1, odoo_unit: odooUnit.value.trim() || null,
+          odoo_products: Object.fromEntries((byLang.checked ? LANGS : ['']).filter((k) => prodInputs[k]?.value).map((k) => [k, Number(prodInputs[k].value)])) };
         if (await act(() => api('/api/items', 'PUT', body), 'Item saved')) close();
       } }, 'Save')));
   checkMerch();
@@ -1147,22 +1301,37 @@ function adminLocations() {
       const payload = h('input', { class: 'in', type: 'number', min: 0, value: v.payload_kg ?? '', placeholder: 'blank = no warning' });
       const bikes = h('input', { class: 'in', type: 'number', min: 0, value: v.bikes ?? 0 });
       const name = h('input', { class: 'in', value: v.name });
+      const odooLoc = h('input', { class: 'in', type: 'number', min: 0, value: v.odoo_location_id ?? '', placeholder: 'stock.location id' });
       return h('div', { class: 'card' },
         h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Name'), name), h('div', null, h('label', { class: 'f' }, 'Home holder'), home)),
         h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Payload limit (kg)'), payload), h('div', null, h('label', { class: 'f' }, `Bikes on board (~${setting(S, 'bike_weight_kg', 20)} kg each)`), bikes)),
+        h('label', { class: 'f' }, 'Odoo location for restock transfers'), odooLoc,
         h('div', { class: 'row', style: 'margin-top:12px' }, h('span', { class: 'grow small muted' }, `Estimated load now: ~${vanWeight(S, v.id).kg} kg`),
-          h('button', { class: 'btn primary sm', onclick: () => act(() => api('/api/locations', 'PUT', { id: v.id, name: name.value, home_holder_id: home.value || null, payload_kg: payload.value === '' ? null : Number(payload.value), bikes: Number(bikes.value) || 0 }), `${name.value} saved`) }, 'Save')));
+          h('button', { class: 'btn primary sm', onclick: () => act(() => api('/api/locations', 'PUT', { id: v.id, name: name.value, home_holder_id: home.value || null, payload_kg: payload.value === '' ? null : Number(payload.value), bikes: Number(bikes.value) || 0, odoo_location_id: odooLoc.value === '' ? null : Number(odooLoc.value) }), `${name.value} saved`) }, 'Save')));
     }),
     h('h2', null, 'Stock holders'),
     h('div', { class: 'list' }, [...S.holders, ...S.locations.filter((l) => l.kind === 'destination')].map((x) => {
       const name = h('input', { class: 'in', value: x.name, style: 'max-width:260px' });
-      return h('div', { class: 'li' }, h('div', { class: 'grow' }, name, h('div', { class: 'sub' }, x.kind === 'destination' ? 'Return destination only' : `Last stock check: ${x.last_checked ? fmtWhen(x.last_checked) : 'never'}`)),
+      return h('div', { class: 'li' }, h('div', { class: 'grow' }, name, h('div', { class: 'sub' }, [x.kind === 'destination' ? 'Return destination only' : `Last stock check: ${x.last_checked ? fmtWhen(x.last_checked) : 'never'}`, addrText(x.address) || 'no address'].join(' · '))),
+        h('button', { class: 'btn sm ghost', onclick: () => addressSheet(x) }, 'Address'),
         h('button', { class: 'btn sm', onclick: () => act(() => api('/api/locations', 'PUT', { id: x.id, name: name.value }), 'Saved') }, 'Save'));
     })),
     h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: () => {
       const n = prompt('Name of the new stock holder');
       if (n) act(() => api('/api/locations', 'PUT', { id: n.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: n, kind: 'holder', sort: 9 }), 'Holder added');
     } }, '+ Add holder'));
+}
+
+function addressSheet(x) {
+  const a = x.address || {};
+  const f = (k, label, v) => { const i = h('input', { class: 'in', value: v ?? a[k] ?? '' }); return [i, h('div', null, h('label', { class: 'f' }, label), i)]; };
+  const [nm, nmEl] = f('name', 'Recipient', a.name || x.name), [st, stEl] = f('street', 'Street and number'), [zp, zpEl] = f('zip', 'Postcode'), [ct, ctEl] = f('city', 'City'), [ph, phEl] = f('phone', 'Phone');
+  const co = h('select', { class: 'in' }, COUNTRIES.map((c) => h('option', { value: c, selected: c === (a.country || x.country) }, c)));
+  const close = openSheet(`${x.name}: address`, h('p', { class: 'muted', style: 'margin-top:0' }, 'Offered as a suggestion when a restock for its van is confirmed.'),
+    nmEl, stEl, h('div', { class: 'grid2' }, zpEl, ctEl), h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Country'), co), phEl),
+    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: async () => {
+      if (await act(() => api('/api/locations', 'PUT', { id: x.id, address: { name: nm.value.trim(), street: st.value.trim(), zip: zp.value.trim(), city: ct.value.trim(), country: co.value, phone: ph.value.trim() } }), 'Address saved')) close();
+    } }, 'Save address'));
 }
 
 function adminPeople() {
@@ -1214,12 +1383,49 @@ function adminSettings() {
       inputs.map(({ inp, label }) => [h('label', { class: 'f' }, label), inp]),
       h('label', { class: 'check', style: 'margin-top:10px' }, digest, 'Weekly digest email (Monday morning)'),
       h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: () => act(() => api('/api/settings', 'PUT', { ...Object.fromEntries(inputs.map(({ k, inp }) => [k, inp.value])), weekly_digest: digest.checked ? '1' : '0' }), 'Settings saved') }, 'Save settings')),
+    odooSettingsCard(),
     h('div', { class: 'card' }, h('h3', null, 'Run now'),
       h('p', { class: 'small muted' }, 'Checks run every hour by themselves. Use these to test notifications.'),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn sm', onclick: () => act(async () => { const r = await api('/api/cron', 'POST', {}); toast(`${r.alerts} open alerts, ${r.fresh} new`); }) }, 'Run alert check'),
         h('button', { class: 'btn sm', onclick: () => act(() => api('/api/cron', 'POST', { digest: true }), 'Digest sent') }, 'Send digest now'))),
     h('div', { class: 'card' }, h('h3', null, 'Export everything'), exportButtons(['stock', 'van_kit', 'movements', 'reports', 'alerts', 'fairs', 'items'])));
+}
+
+function odooSettingsCard() {
+  const cfg = S.config || {};
+  const num = (k, ph) => h('input', { class: 'in', type: 'number', min: 0, value: S.settings[k] ?? '', placeholder: ph });
+  const src = num('odoo_source_location_id', '60 = Brain/Stock'), type = num('odoo_picking_type_id', 'operation type id'), parent = num('odoo_parent_partner_id', 'optional');
+  const pick = (key) => {
+    const sel = new Set(String(S.settings[key] ?? 'julia').split(',').filter(Boolean));
+    const box = h('div', { class: 'chips' });
+    const draw = () => box.replaceChildren(...S.people.map((p) => h('button', { type: 'button', class: sel.has(p.id) ? 'on' : '', onclick: () => { sel.has(p.id) ? sel.delete(p.id) : sel.add(p.id); draw(); } }, `${p.name}${p.email ? '' : ' (no email)'}`)));
+    draw();
+    return { box, value: () => [...sel].join(',') };
+  };
+  const repl = pick('replacement_notify'), rest = pick('restock_notify');
+  const out = h('div');
+  return h('div', { class: 'card' }, h('h3', null, 'Notifications and Odoo'),
+    h('div', { class: 'row wrap small', style: 'gap:6px' },
+      h('span', { class: `pill ${cfg.email ? 'green' : 'amber'}` }, cfg.email ? 'Email on' : 'Email not set up'),
+      h('span', { class: `pill ${cfg.odooConnected ? 'green' : 'amber'}` }, cfg.odooConnected ? 'Odoo connected' : 'Odoo not connected')),
+    h('label', { class: 'f' }, 'Broken or missing kit: email immediately to'), repl.box,
+    h('label', { class: 'f' }, 'Restocks: email when an address is needed and when the Odoo transfer is created (plus the van’s rep)'), rest.box,
+    h('div', { class: 'grid2', style: 'grid-template-columns:1fr 1fr 1fr' },
+      h('div', null, h('label', { class: 'f' }, 'Odoo source location'), src),
+      h('div', null, h('label', { class: 'f' }, 'Odoo operation type'), type),
+      h('div', null, h('label', { class: 'f' }, 'Parent contact for addresses'), parent)),
+    h('p', { class: 'small muted' }, 'Transfers are created as drafts: BrainLog stock → the van’s Odoo location, with the confirmed address as delivery contact. Van locations are set under Vans & holders.'),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'btn primary sm', onclick: () => act(() => api('/api/settings', 'PUT', { odoo_source_location_id: src.value, odoo_picking_type_id: type.value, odoo_parent_partner_id: parent.value, replacement_notify: repl.value(), restock_notify: rest.value() }), 'Saved') }, 'Save'),
+      h('button', { class: 'btn sm', onclick: async () => {
+        out.replaceChildren(h('div', { class: 'small muted' }, 'Testing…'));
+        try {
+          const r = await api('/api/odoo/test', 'POST', {});
+          out.replaceChildren(h('div', { class: 'list', style: 'margin-top:10px' }, r.checks.map((c) => h('div', { class: 'li' }, h('span', { class: `pill ${c.ok ? 'green' : 'red'}` }, c.ok ? 'OK' : 'Check'), h('div', { class: 'grow' }, h('div', { class: 'name' }, c.label), h('div', { class: 'sub' }, c.text))))));
+        } catch (e) { out.replaceChildren(h('div', { class: 'warn' }, e.message)); }
+      } }, 'Test Odoo')),
+    out);
 }
 
 // ============================================================ boot

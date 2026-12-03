@@ -22,6 +22,45 @@ export const CONTACTS = {
 };
 const MERCH = /\b(caps?|t-?shirts?|tee-?shirts?|sweaters?|sweatshirts?|hoodies?)\b/i;
 
+export const OPEN_RESTOCK = ['awaiting_address', 'sent', 'failed'];
+export const RESTOCK_STATUS = { awaiting_address: 'Address needed', sent: 'In Odoo', failed: 'Odoo error', delivered: 'Delivered', cancelled: 'Cancelled' };
+
+// Odoo product and quantity for an app quantity of an item
+export function odooLine(item, lang, qty) {
+  const p = item.odoo_products || {};
+  const pid = p[lang || ''] ?? p[''] ?? null;
+  const pack = Number(item.odoo_pack) || 1;
+  const raw = Math.round(Number(qty) * (Number(item.odoo_factor) || 1) * 1000) / 1000;
+  return { odooProductId: pid ? Number(pid) : null, odooQty: Math.max(pack, Math.ceil(Math.round((raw / pack) * 1000) / 1000) * pack) };
+}
+
+// Van shortages of auto-order items that the home holder can't cover: these become restock requests.
+// Quantity tops the van up to one fair's use (or the minimum if that is higher). Lines already on order are skipped.
+export function restockNeeds(state, today = todayISO()) {
+  const horizon = setting(state, 'horizon_days', 30);
+  const out = [];
+  for (const van of state.vans) {
+    const fair = nextFair(state, van.id, today);
+    if (!fair || daysBetween(today, fair.start_date) > horizon) continue;
+    for (const it of activeItems(state)) {
+      if (!it.auto_order || it.type !== 'consumable' || !it.tracked) continue;
+      const { needed, min } = minFor(it, van.id);
+      if (!needed || !min) continue;
+      for (const lang of langsFor(it, fair)) {
+        const have = qtyAt(state, van.id, it.id, lang);
+        if (have >= min) continue;
+        const home = van.home_holder_id;
+        if (home && qtyAt(state, home, it.id, lang) >= min - have) continue;
+        const r = state.restockIndex?.[`${van.id}|${it.id}|${lang}`];
+        if (r && r.status !== 'awaiting_address') continue;
+        const target = Math.max(min, Number(it.usage_per_fair) || 0);
+        out.push({ vanId: van.id, fairId: fair.id, itemId: it.id, lang, qty: Math.round((target - have) * 100) / 100 });
+      }
+    }
+  }
+  return out;
+}
+
 export const isMerch = (name) => MERCH.test(name || '');
 export const MERCH_NOTE = 'Dealer merch, keep at Brainlog.';
 
@@ -67,6 +106,11 @@ export function indexState(state) {
   state.item = Object.fromEntries((state.items || []).map((i) => [i.id, i]));
   state.fair = Object.fromEntries((state.fairs || []).map((f) => [f.id, f]));
   state.vans = (state.locations || []).filter((l) => l.kind === 'van');
+  state.restockIndex = {};
+  for (const r of state.restocks || []) {
+    if (!OPEN_RESTOCK.includes(r.status)) continue;
+    for (const l of r.lines || []) state.restockIndex[`${r.van_id}|${l.itemId}|${l.lang || ''}`] = r;
+  }
   state.holders = (state.locations || []).filter((l) => l.kind === 'holder');
   return state;
 }
@@ -140,7 +184,8 @@ export function computeAlerts(state, today = todayISO()) {
         for (const lang of langsFor(it, fair)) {
           const have = qtyAt(state, van.id, it.id, lang);
           const homeQty = home ? qtyAt(state, home, it.id, lang) : 0;
-          if (have < min) {
+          const onOrder = it.auto_order && state.restockIndex?.[`${van.id}|${it.id}|${lang}`];
+          if (have < min && !onOrder) {
             const short = min - have;
             const base = { vanId: van.id, fairId: fair.id, itemId: it.id, lang, contact: it.contact, short };
             const label = `${it.name}${langTag(lang)}`;
@@ -218,6 +263,26 @@ export function computeAlerts(state, today = todayISO()) {
     }
   }
 
+  // Restock requests
+  for (const r of state.restocks || []) {
+    if (!OPEN_RESTOCK.includes(r.status)) continue;
+    const van = state.loc[r.van_id];
+    const fair = state.fair?.[r.fair_id];
+    const days = fair ? daysBetween(today, fair.start_date) : null;
+    const lines = (r.lines || []).map((l) => { const it = state.item[l.itemId]; return it ? `${fmtQty(it, l.qty)} ${it.name}${langTag(l.lang)}` : l.itemId; }).join(', ');
+    const base = { vanId: r.van_id, fairId: r.fair_id, restockId: r.id, detail: `${lines}${fair ? ` · for ${fair.name}` : ''}` };
+    if (r.status === 'awaiting_address') {
+      add({ ...base, key: `restock:${r.id}:address`, kind: 'restock_address', severity: days !== null && days <= urgentDays ? 'red' : 'amber',
+        title: `Confirm delivery address: ${van?.name} restock`, who: repOf(van?.home_holder_id) || 'Julia' });
+    } else if (r.status === 'failed') {
+      add({ ...base, key: `restock:${r.id}:failed`, kind: 'restock_failed', severity: 'red', who: 'Julia',
+        title: `Odoo transfer failed for ${van?.name}`, detail: `${r.error || 'Unknown error'} · ${lines}` });
+    } else {
+      add({ ...base, key: `restock:${r.id}:sent`, kind: 'restock_sent', severity: 'info', who: 'Julia',
+        title: `On order ${r.odoo_name || ''} for ${van?.name}`.replace('  ', ' '), detail: `${base.detail}. Mark delivered when it arrives.` });
+    }
+  }
+
   // Stock check reminder per holder
   for (const h of holders) {
     const age = h.last_checked ? daysBetween(h.last_checked.slice(0, 10), today) : null;
@@ -240,7 +305,7 @@ export function computeAlerts(state, today = todayISO()) {
 
 // Shortages for a van's next fair, for the "what's short" summary
 export function vanShortList(alerts, vanId) {
-  return alerts.filter((a) => a.vanId === vanId && ['load', 'ship', 'reorder', 'kit'].includes(a.kind));
+  return alerts.filter((a) => a.vanId === vanId && ['load', 'ship', 'reorder', 'kit', 'restock_address', 'restock_failed', 'restock_sent'].includes(a.kind));
 }
 
 export function toCSV(rows, cols) {

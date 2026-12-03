@@ -1,5 +1,6 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
-import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting } from '../public/logic.js';
+import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK } from '../public/logic.js';
+import { odooReady, createRestockTransfer, testOdoo } from './odoo.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -7,9 +8,10 @@ const bad = (msg, status = 400) => json({ error: msg }, status);
 const now = () => new Date().toISOString();
 
 const ITEM_COLS = ['id', 'name', 'category', 'type', 'contact', 'by_language', 'unit', 'box_size', 'min_default',
-  'min_overrides', 'usage_per_fair', 'weight_kg', 'tracked', 'note', 'archived', 'sort'];
-const FAIR_COLS = ['id', 'name', 'start_date', 'end_date', 'city', 'country', 'languages', 'van_id', 'status', 'note'];
-const LOC_COLS = ['id', 'name', 'kind', 'country', 'home_holder_id', 'payload_kg', 'bikes', 'last_checked', 'sort'];
+  'min_overrides', 'usage_per_fair', 'weight_kg', 'tracked', 'note', 'archived', 'sort',
+  'auto_order', 'odoo_products', 'odoo_factor', 'odoo_pack', 'odoo_unit'];
+const FAIR_COLS = ['id', 'name', 'start_date', 'end_date', 'city', 'country', 'languages', 'van_id', 'status', 'note', 'address'];
+const LOC_COLS = ['id', 'name', 'kind', 'country', 'home_holder_id', 'payload_kg', 'bikes', 'last_checked', 'sort', 'address', 'odoo_location_id'];
 const PEOPLE_COLS = ['id', 'name', 'role', 'location_id', 'van_id', 'email', 'notify', 'sort'];
 
 export default {
@@ -50,18 +52,44 @@ async function route(req, env, ctx, url) {
   return route2(req, env, ctx, url, p, m, body, db);
 }
 
+// Every change that can affect stock or fairs re-checks which restocks are needed, so they appear immediately
 async function route2(req, env, ctx, url, p, m, body, db) {
+  const res = await route3(req, env, ctx, url, p, m, body, db);
+  if (m !== 'GET' && res.status < 300 && !p.startsWith('/api/restocks') && !p.startsWith('/api/notifications')) {
+    try { await syncRestocks(env, ctx); } catch (e) { console.error('restock sync', e); }
+  }
+  return res;
+}
+
+async function route3(req, env, ctx, url, p, m, body, db) {
 
   if (p === '/api/ping') return json({ ok: true });
-  if (p === '/api/state' && m === 'GET') return json(await loadState(db));
+  if (p === '/api/state' && m === 'GET') return json(await loadState(db, env));
 
   if (p === '/api/movement' && m === 'POST') return json(await postMovement(db, body));
   if (p === '/api/report' && m === 'POST') {
     const r = await postReport(db, body);
     ctx.waitUntil(notify(env, 'report', r.title, r.text));
+    if (r.replace.length) ctx.waitUntil(notifyReplacement(env, r.replace, body.by));
     return json({ ok: true, id: r.id });
   }
-  if (p === '/api/kit' && m === 'POST') return json(await postKit(db, body));
+  if (p === '/api/kit' && m === 'POST') {
+    const r = await postKit(db, body);
+    if (r.replace) ctx.waitUntil(notifyReplacement(env, [r.replace], body.by));
+    return json({ ok: true });
+  }
+
+  // Restocks: confirm the delivery address → draft Odoo transfer
+  let rm;
+  if ((rm = p.match(/^\/api\/restocks\/(\d+)\/(confirm|cancel|delivered|reopen)$/)) && m === 'POST') {
+    return json(await restockAction(env, Number(rm[1]), rm[2], body));
+  }
+  if (p === '/api/odoo/test' && m === 'POST') {
+    const st = indexState(await loadState(db, env));
+    const prods = [];
+    for (const it of st.items.filter((i) => i.auto_order && !i.archived)) for (const [lang, id] of Object.entries(it.odoo_products || {})) prods.push([`${it.name}${lang ? ' ' + lang : ''}`, id]);
+    return json(await testOdoo(env, st.settings, st.vans, prods));
+  }
   if (p === '/api/stockcheck' && m === 'POST') return json(await postStockCheck(db, body));
 
   if (p === '/api/items' && m === 'PUT') return json(await upsert(db, 'items', ITEM_COLS, normItem(body)));
@@ -110,9 +138,9 @@ async function route2(req, env, ctx, url, p, m, body, db) {
 }
 
 // ------------------------------------------------------------------ state
-async function loadState(db) {
+async function loadState(db, env = {}) {
   const q = (sql) => db.prepare(sql).all().then((r) => r.results);
-  const [people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, settings] =
+  const [people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, settings, restocks] =
     await Promise.all([
       q('SELECT * FROM people ORDER BY sort, name'),
       q('SELECT * FROM locations ORDER BY sort, name'),
@@ -125,18 +153,23 @@ async function loadState(db) {
       q('SELECT * FROM notifications ORDER BY id DESC LIMIT 100'),
       q('SELECT * FROM alert_state'),
       q('SELECT * FROM settings'),
+      q("SELECT * FROM restocks WHERE status IN ('awaiting_address','sent','failed') OR id IN (SELECT id FROM restocks ORDER BY id DESC LIMIT 30) ORDER BY id DESC"),
     ]);
   for (const i of items) {
     i.min_overrides = safeJSON(i.min_overrides, {});
     i.by_language = !!i.by_language; i.tracked = !!i.tracked; i.archived = !!i.archived;
+    i.auto_order = !!i.auto_order; i.odoo_products = safeJSON(i.odoo_products, {});
   }
-  for (const f of fairs) f.languages = safeJSON(f.languages, []);
+  for (const f of fairs) { f.languages = safeJSON(f.languages, []); f.address = safeJSON(f.address, {}); }
+  for (const l of locations) l.address = safeJSON(l.address, {});
+  for (const r of restocks) { r.lines = safeJSON(r.lines, []); r.address = safeJSON(r.address, null); }
   for (const r of reports) { r.lines = safeJSON(r.lines, []); r.kit = safeJSON(r.kit, []); }
   for (const n of notifications) n.read_by = safeJSON(n.read_by, []);
   for (const p of people) p.notify = !!p.notify;
   return {
-    people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState,
+    people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, restocks,
     settings: Object.fromEntries(settings.map((s) => [s.key, s.value])),
+    config: { odooUrl: env.ODOO_URL || '', odooConnected: odooReady(env), email: !!(env.RESEND_API_KEY && env.MAIL_FROM) },
     serverTime: now(),
   };
 }
@@ -220,6 +253,7 @@ async function postKit(db, b) {
   const AT = b.at;
   const { vanId, itemId, status, by } = b;
   if (!vanId || !itemId || !status) throw new Error('Van, item and status are required');
+  const prev = await db.prepare('SELECT status FROM van_kit WHERE van_id = ? AND item_id = ?').bind(vanId, itemId).first();
   await db.batch([
     db.prepare(`INSERT INTO van_kit (van_id, item_id, status, count, updated_at, updated_by, note) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(van_id, item_id) DO UPDATE SET status = excluded.status, count = excluded.count,
@@ -227,7 +261,8 @@ async function postKit(db, b) {
       .bind(vanId, itemId, status, b.count ?? null, now(), by || null, b.note ?? null),
     movStmt(db, { at: AT, type: 'kit', item_id: itemId, qty: b.count ?? 0, to_id: vanId, person: by, note: status }),
   ]);
-  return { ok: true };
+  const replace = ['broken', 'missing'].includes(status) && prev?.status !== status ? { vanId, itemId, status, note: b.note } : null;
+  return { ok: true, replace };
 }
 
 async function postStockCheck(db, b) {
@@ -275,9 +310,11 @@ async function postReport(db, b) {
     }
   }
   const kitIssues = [];
+  const replace = [];
   for (const k of kit) {
     if (!k.itemId || !k.status) continue;
     kitIssues.push(`${items[k.itemId]?.name || k.itemId} (${k.status})`);
+    if (['broken', 'missing'].includes(k.status)) replace.push({ vanId, itemId: k.itemId, status: k.status, note, fairId });
     stmts.push(db.prepare(`INSERT INTO van_kit (van_id, item_id, status, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(van_id, item_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
       .bind(vanId, k.itemId, k.status, now(), by || null));
@@ -293,14 +330,15 @@ async function postReport(db, b) {
     .bind(clientTime(AT), vanId, fairId || null, by || null, JSON.stringify(lines), JSON.stringify(kit), note || null));
   stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'report', ?, ?)").bind(now(), title, text));
   const res = await db.batch(stmts);
-  return { id: res[res.length - 2]?.meta?.last_row_id, title, text };
+  return { id: res[res.length - 2]?.meta?.last_row_id, title, text, replace };
 }
 
 // ------------------------------------------------------------------ admin helpers
 function normItem(b) {
   const o = { ...b };
   if (o.min_overrides && typeof o.min_overrides !== 'string') o.min_overrides = JSON.stringify(o.min_overrides);
-  for (const k of ['by_language', 'tracked', 'archived']) if (k in o) o[k] = o[k] ? 1 : 0;
+  if (o.odoo_products && typeof o.odoo_products !== 'string') o.odoo_products = JSON.stringify(o.odoo_products);
+  for (const k of ['by_language', 'tracked', 'archived', 'auto_order']) if (k in o) o[k] = o[k] ? 1 : 0;
   if (!o.id) o.id = slug(o.name) + '-' + Math.random().toString(36).slice(2, 6);
   return o;
 }
@@ -315,11 +353,16 @@ const slug = (s) => String(s || 'x').toLowerCase().replace(/[^a-z0-9]+/g, '-').r
 
 async function upsert(db, table, cols, row) {
   if (!row || !row.id) throw new Error('id is required');
-  const keys = Object.keys(row).filter((k) => cols.includes(k));
   if (table === 'people' && 'notify' in row) row.notify = row.notify ? 1 : 0;
-  const sql = `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})
-    ON CONFLICT(id) DO UPDATE SET ${keys.filter((k) => k !== 'id').map((k) => `${k} = excluded.${k}`).join(', ') || 'id = id'}`;
-  await db.prepare(sql).bind(...keys.map((k) => (row[k] === undefined ? null : row[k]))).run();
+  const keys = Object.keys(row).filter((k) => cols.includes(k) && k !== 'id' && row[k] !== undefined);
+  const val = (v) => (v === undefined ? null : v !== null && typeof v === 'object' ? JSON.stringify(v) : typeof v === 'boolean' ? (v ? 1 : 0) : v);
+  const exists = await db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).bind(row.id).first();
+  if (exists) {
+    if (keys.length) await db.prepare(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => val(row[k])), row.id).run();
+  } else {
+    const all = ['id', ...keys];
+    await db.prepare(`INSERT INTO ${table} (${all.join(', ')}) VALUES (${all.map(() => '?').join(', ')})`).bind(...all.map((k) => val(row[k]))).run();
+  }
   return { ok: true, id: row.id };
 }
 
@@ -394,6 +437,7 @@ async function notify(env, kind, title, text) {
 
 async function runCron(env, cron) {
   const db = env.DB;
+  try { await syncRestocks(env); } catch (e) { console.error('restock sync', e); }
   const state = indexState(await loadState(db));
   const alerts = computeAlerts(state);
   const known = Object.fromEntries(state.alertState.map((a) => [a.key, a]));
@@ -452,4 +496,142 @@ function digestText(state, alerts) {
   const movs = state.movements.filter((m) => m.at >= weekAgo);
   lines.push('', `Movements logged this week: ${movs.length}`);
   return lines.join('\n');
+}
+
+// ------------------------------------------------------------------ broken / missing kit → Julia, immediately
+async function emailsFor(db, idsCsv) {
+  const ids = String(idsCsv || 'julia').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!ids.length) return [];
+  const rows = (await db.prepare(`SELECT email FROM people WHERE id IN (${ids.map(() => '?').join(',')}) AND email IS NOT NULL AND email != ''`).bind(...ids).all()).results;
+  return rows.map((r) => r.email);
+}
+
+async function notifyReplacement(env, list, by) {
+  try {
+    const db = env.DB;
+    const st = indexState(await loadState(db, env));
+    for (const r of list) {
+      const it = st.item[r.itemId], van = st.loc[r.vanId];
+      const f = nextFair(st, r.vanId);
+      const title = `Replace: ${it?.name || r.itemId} is ${r.status} in ${van?.name || r.vanId}`;
+      const text = [
+        `${it?.name || r.itemId} was marked ${r.status.toUpperCase()} in ${van?.name} by ${by || 'someone'}.`,
+        f ? `Next fair: ${f.name}, ${f.start_date} (in ${daysBetween(todayISO(), f.start_date)} days).` : 'No fair planned for this van.',
+        it?.contact ? `Responsible: ${it.contact}.` : null,
+        r.note ? `Note: ${r.note}` : null,
+      ].filter(Boolean).join('\n');
+      await db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'alert', ?, ?)").bind(now(), title, text).run();
+      await sendEmail(env, await emailsFor(db, st.settings.replacement_notify), `[Fair vans] ${title}`, text);
+    }
+  } catch (e) { console.error('replacement notify', e); }
+}
+
+// ------------------------------------------------------------------ restocks
+// One open request per van and fair. New shortages are added to it; lines that are no longer short drop out.
+async function syncRestocks(env, ctx) {
+  const db = env.DB;
+  const st = indexState(await loadState(db, env));
+  const needs = restockNeeds(st);
+  const groups = {};
+  for (const n of needs) (groups[`${n.vanId}|${n.fairId}`] ||= []).push(n);
+  const open = st.restocks.filter((r) => r.status === 'awaiting_address');
+  const stmts = [];
+  const fresh = [];
+  for (const [key, list] of Object.entries(groups)) {
+    const [vanId, fairId] = key.split('|');
+    const lines = list.map((n) => {
+      const it = st.item[n.itemId];
+      const prev = open.find((r) => r.van_id === vanId)?.lines.find((l) => l.itemId === n.itemId && l.lang === n.lang);
+      return prev?.edited ? prev : { itemId: n.itemId, lang: n.lang, qty: n.qty, ...odooLine(it, n.lang, n.qty) };
+    });
+    const existing = open.find((r) => r.van_id === vanId);
+    if (existing) {
+      if (JSON.stringify(existing.lines) !== JSON.stringify(lines) || existing.fair_id !== fairId) {
+        stmts.push(db.prepare('UPDATE restocks SET lines = ?, fair_id = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(lines), fairId, now(), existing.id));
+      }
+    } else {
+      const f = st.fair[fairId];
+      const neededBy = f ? new Date(Date.parse(f.start_date) - 2 * 86400000).toISOString().slice(0, 10) : null;
+      stmts.push(db.prepare("INSERT INTO restocks (created_at, updated_at, van_id, fair_id, status, lines, needed_by) VALUES (?, ?, ?, ?, 'awaiting_address', ?, ?)")
+        .bind(now(), now(), vanId, fairId, JSON.stringify(lines), neededBy));
+      fresh.push({ vanId, fairId, lines });
+    }
+  }
+  // Requests nobody needs any more (van got loaded, fair moved) are cancelled
+  for (const r of open) {
+    if (!groups[`${r.van_id}|${r.fair_id}`] && !Object.keys(groups).some((k) => k.startsWith(r.van_id + '|'))) {
+      stmts.push(db.prepare("UPDATE restocks SET status = 'cancelled', note = 'No longer needed', updated_at = ? WHERE id = ?").bind(now(), r.id));
+    }
+  }
+  if (stmts.length) await db.batch(stmts);
+  for (const f of fresh) {
+    const van = st.loc[f.vanId], fair = st.fair[f.fairId];
+    const title = `Confirm delivery address: ${van.name} restock`;
+    const text = [
+      `${van.name} needs a restock from BrainLog${fair ? ` for ${fair.name} (${fair.start_date})` : ''}:`,
+      ...f.lines.map((l) => `• ${l.qty} ${st.item[l.itemId]?.unit === 'box' ? 'box(es) ' : ''}${st.item[l.itemId]?.name}${l.lang ? ' ' + l.lang : ''}`),
+      '', 'The Odoo transfer is created as soon as someone confirms where the van will be. Open the app: Restocks.',
+    ].join('\n');
+    await db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'alert', ?, ?)").bind(now(), title, text).run();
+    const repIds = st.people.filter((p) => p.van_id === f.vanId).map((p) => p.id);
+    const to = [...new Set([...(await emailsFor(db, [...repIds, ...String(st.settings.restock_notify || 'julia').split(',')].join(',')))])];
+    const send = sendEmail(env, to, `[Fair vans] ${title}`, text);
+    if (ctx) ctx.waitUntil(send); else await send;
+  }
+  return { needs: needs.length, created: fresh.length };
+}
+
+async function restockAction(env, id, action, b) {
+  const db = env.DB;
+  const r = await db.prepare('SELECT * FROM restocks WHERE id = ?').bind(id).first();
+  if (!r) throw new Error('Restock not found');
+  r.lines = safeJSON(r.lines, []);
+  const by = b.by || null;
+
+  if (action === 'cancel') {
+    await db.prepare("UPDATE restocks SET status = 'cancelled', note = ?, updated_at = ? WHERE id = ?").bind(b.note || `Cancelled by ${by}`, now(), id).run();
+    return { ok: true };
+  }
+  if (action === 'reopen') {
+    if (r.status !== 'failed') throw new Error('Only a failed request can be reopened');
+    await db.prepare("UPDATE restocks SET status = 'awaiting_address', error = NULL, updated_at = ? WHERE id = ?").bind(now(), id).run();
+    return { ok: true };
+  }
+  if (action === 'delivered') {
+    if (r.status !== 'sent') throw new Error('Only a request that is in Odoo can be marked delivered');
+    const stmts = [db.prepare("UPDATE restocks SET status = 'delivered', updated_at = ? WHERE id = ?").bind(now(), id)];
+    for (const l of b.lines || r.lines) {
+      const q = Number(l.qty);
+      if (!(q > 0)) continue;
+      stmts.push(deltaStmt(db, 'brainlog', l.itemId, l.lang, -q), deltaStmt(db, r.van_id, l.itemId, l.lang, q));
+      stmts.push(movStmt(db, { type: 'received', item_id: l.itemId, lang: l.lang, qty: q, from_id: 'brainlog', to_id: r.van_id, fair_id: r.fair_id, person: by, note: `Restock #${id}${r.odoo_name ? ' · ' + r.odoo_name : ''}` }));
+    }
+    await db.batch(stmts);
+    return { ok: true };
+  }
+  // confirm: the address is required every time, then the Odoo transfer is created
+  if (r.status !== 'awaiting_address') throw new Error('This request was already sent');
+  const a = b.address || {};
+  for (const f of ['street', 'zip', 'city', 'country']) if (!String(a[f] || '').trim()) throw new Error('Street, postcode, city and country are required');
+  if (!b.confirmed) throw new Error('Tick the box to confirm the van will be at this address');
+  const lines = (b.lines || r.lines).map((l) => ({ ...l, odooQty: Number(l.odooQty), edited: true })).filter((l) => l.odooQty > 0);
+  if (!lines.length) throw new Error('Nothing to order');
+  await db.prepare('UPDATE restocks SET address = ?, lines = ?, needed_by = ?, confirmed_by = ?, confirmed_at = ?, note = ?, updated_at = ? WHERE id = ?')
+    .bind(JSON.stringify(a), JSON.stringify(lines), b.neededBy || r.needed_by, by, now(), a.note || null, now(), id).run();
+  const st = indexState(await loadState(db, env));
+  const restock = { ...r, lines, address: a, needed_by: b.neededBy || r.needed_by, confirmed_by: by };
+  const van = st.loc[r.van_id], fair = st.fair[r.fair_id];
+  try {
+    const res = await createRestockTransfer(env, { restock, van, fair, settings: st.settings });
+    await db.prepare("UPDATE restocks SET status = 'sent', odoo_picking_id = ?, odoo_name = ?, odoo_partner_id = ?, error = NULL, updated_at = ? WHERE id = ?")
+      .bind(res.pickingId, res.name, res.partnerId, now(), id).run();
+    const title = `Restock in Odoo: ${res.name} for ${van.name}`;
+    const text = `Draft transfer ${res.name} created (BrainLog → ${van.name}). Please check and confirm it in Odoo.\nDeliver to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}\nNeeded by: ${restock.needed_by || 'asap'}\nAddress confirmed by ${by}.`;
+    await db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'alert', ?, ?)").bind(now(), title, text).run();
+    await sendEmail(env, await emailsFor(db, st.settings.restock_notify), `[Fair vans] ${title}`, text);
+    return { ok: true, odoo: res };
+  } catch (e) {
+    await db.prepare("UPDATE restocks SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(e.message, now(), id).run();
+    return { ok: false, error: e.message };
+  }
 }

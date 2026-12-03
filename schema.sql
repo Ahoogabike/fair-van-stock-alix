@@ -11,6 +11,7 @@ DROP TABLE IF EXISTS notifications;
 DROP TABLE IF EXISTS alert_state;
 DROP TABLE IF EXISTS settings;
 DROP TABLE IF EXISTS client_ops;
+DROP TABLE IF EXISTS restocks;
 
 CREATE TABLE people (
   id TEXT PRIMARY KEY,
@@ -32,6 +33,8 @@ CREATE TABLE locations (
   payload_kg REAL,                 -- vans only, NULL = no weight warning
   bikes INTEGER NOT NULL DEFAULT 0,-- vans only
   last_checked TEXT,               -- holders only, ISO date of last stock check
+  address TEXT NOT NULL DEFAULT '{}', -- JSON {name, street, zip, city, country, phone}
+  odoo_location_id INTEGER,        -- vans: Odoo stock.location the restock transfers go to
   sort INTEGER NOT NULL DEFAULT 0
 );
 
@@ -50,6 +53,11 @@ CREATE TABLE items (
   weight_kg REAL NOT NULL DEFAULT 0,
   tracked INTEGER NOT NULL DEFAULT 1,
   note TEXT,
+  auto_order INTEGER NOT NULL DEFAULT 0,      -- 1 = shortage creates a restock (Odoo transfer from BrainLog)
+  odoo_products TEXT NOT NULL DEFAULT '{}',   -- JSON {lang or '': odoo product.product id}
+  odoo_factor REAL NOT NULL DEFAULT 1,        -- Odoo units per app unit
+  odoo_pack REAL NOT NULL DEFAULT 1,          -- round Odoo qty up to a multiple of this
+  odoo_unit TEXT,                             -- label of the Odoo unit, e.g. dozens, 6-packs
   archived INTEGER NOT NULL DEFAULT 0,
   sort INTEGER NOT NULL DEFAULT 0
 );
@@ -86,6 +94,7 @@ CREATE TABLE fairs (
   languages TEXT NOT NULL DEFAULT '[]', -- JSON array e.g. ["FR","NL"]
   van_id TEXT,
   status TEXT NOT NULL DEFAULT 'planned', -- planned | confirmed | cancelled
+  address TEXT NOT NULL DEFAULT '{}',     -- JSON venue address {name, street, zip}
   note TEXT
 );
 
@@ -136,6 +145,26 @@ CREATE TABLE alert_state (
 CREATE TABLE settings (
   key TEXT PRIMARY KEY,
   value TEXT
+);
+
+-- Restock requests: created automatically for auto-order items, sent to Odoo once the address is confirmed
+CREATE TABLE restocks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT,
+  van_id TEXT NOT NULL,
+  fair_id TEXT,
+  status TEXT NOT NULL DEFAULT 'awaiting_address', -- awaiting_address | sent | failed | delivered | cancelled
+  lines TEXT NOT NULL DEFAULT '[]',  -- JSON [{itemId, lang, qty, odooProductId, odooQty}]
+  address TEXT,                      -- JSON, set at confirmation
+  needed_by TEXT,
+  confirmed_by TEXT,
+  confirmed_at TEXT,
+  odoo_picking_id INTEGER,
+  odoo_name TEXT,
+  odoo_partner_id INTEGER,
+  error TEXT,
+  note TEXT
 );
 
 -- Offline sync: requests already applied, so a replayed request is not applied twice

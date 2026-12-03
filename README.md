@@ -58,6 +58,42 @@ Emails go out on every after-fair report (immediately), on new alerts (checked h
 
 The PIN keeps casual visitors out. For real logins, put the Worker behind Cloudflare Access (Zero Trust, free up to 50 users) with one-time email codes.
 
+## Broken kit → Julia, immediately
+
+When kit is marked **broken** or **missing** (van checklist or after-fair report), Julia gets an email straight away plus an inbox entry: item, van, who flagged it, next fair, responsible team. Change who gets it in Admin → Settings → Notifications and Odoo. Needs email set up (Resend, see above) and Julia's email in Admin → People.
+
+## Restocks from BrainLog (Odoo)
+
+Brochures (EN/DE/FR/NL), beers, tote bags, holographic stickers and sticker sheets are ordered automatically:
+
+1. A van is short for its next fair and its home garage can't cover it → a **restock request** appears straight away (one per van), sized to one fair's use. The van's rep and Julia are notified.
+2. The rep (or Julia) opens it, checks quantities in Odoo units, and **confirms the delivery address every time** (fair venue, garage, last used or typed), ticking that the van will be there.
+3. The app creates a **draft transfer** in Odoo: `Brain/Stock` → the van's Odoo location, with the address as delivery contact and origin `Fair vans #id`. Julia checks and confirms it in Odoo.
+4. When it arrives, **Mark delivered** adds it to the van in the app.
+
+If Odoo refuses (missing setup, product, etc.) the request turns red, Julia is alerted, and it can be fixed and retried.
+
+### Odoo setup (once)
+
+1. **Van locations.** In Odoo, create one internal location per van (e.g. `Fair vans/Big Van DE`, `Fair vans/Small Van BE`, `Fair vans/New Van UK`). Put each id in Admin → Vans & holders.
+2. **Operation type.** In the BrainLog warehouse, create an operation type "Send to fair van" (type: internal or delivery, source `Brain/Stock`, sequence e.g. `BRFAIR`). Put its id in Admin → Settings.
+3. **Odoo user + API key.** Preferably a dedicated user with Inventory rights. Odoo → My profile → Account security → New API key. Then:
+   ```bash
+   npx wrangler secret put ODOO_URL       # https://ahooga.odoo.com
+   npx wrangler secret put ODOO_DB        # database name
+   npx wrangler secret put ODOO_LOGIN     # the user's login email
+   npx wrangler secret put ODOO_API_KEY
+   ```
+4. Admin → Settings → **Test Odoo** checks the login, locations, operation type and every mapped product.
+
+Product mapping and unit conversion are per item (Admin → Items → Odoo restock). Seeded values: brochures count in boxes in the app and in **dozens** in Odoo (1 box of 100 = 8.33 dozens), beers per can in the app and per **6-pack** in Odoo.
+
+### Upgrading a database created before this version
+
+```bash
+npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_restocks.sql
+```
+
 ## On the phone
 
 - Mobile first: bottom nav, big tap targets, one-handed. Log a movement in 3 taps, after-fair report in under a minute.
