@@ -168,6 +168,9 @@ input.in:focus, select.in:focus, textarea.in:focus { outline: none; border-color
 .bar > i { display: block; height: 100%; background: var(--black); }
 .bar.amber > i { background: var(--yellow); }
 .bar.red > i { background: var(--red); }
+.card.dark .bar { background: #333; }
+.card.dark .bar > i { background: var(--yellow); }
+.card.dark .bar.red > i { background: var(--red); }
 
 /* ---------- tables ---------- */
 .tablewrap { overflow: auto; background: var(--white); border-radius: var(--radius); border: 1px solid var(--grey-2); max-height: 75vh; }

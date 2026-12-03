@@ -290,7 +290,7 @@ function render() {
     report: reportView, alerts: alertsView, fairs: fairsView, history: historyView, inbox: inboxView, admin: adminView };
   const view = (pages[r.page] || homeView)(r.arg);
   const wide = ['dashboard', 'stock', 'history', 'admin', 'fairs'].includes(r.page);
-  app.replaceChildren(topbar(), syncBanner(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page));
+  app.replaceChildren(...[topbar(), syncBanner(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page)].filter(Boolean));
   window.scrollTo(0, y);
   try { localStorage.setItem('fv_drafts', JSON.stringify({ L, R })); } catch { /* ignore */ }
 }
@@ -399,7 +399,7 @@ let installEvt = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; render(); });
 function installHint() {
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  if (standalone || localStorage.getItem('fv_hint_done') || isDesktop()) return null;
+  if (window.__PREVIEW__ || standalone || localStorage.getItem('fv_hint_done') || isDesktop()) return null;
   const done = () => { localStorage.setItem('fv_hint_done', '1'); render(); };
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   return h('div', { class: 'card', style: 'margin-bottom:12px;border:2px solid var(--black)' },
