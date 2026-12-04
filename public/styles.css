@@ -54,7 +54,7 @@ h3 { font-size: 15px; margin: 0 0 6px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 /* ---------- bottom nav ---------- */
-.bottomnav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; background: var(--white); border-top: 1px solid var(--grey-2); display: grid; grid-template-columns: repeat(5, 1fr); padding-bottom: env(safe-area-inset-bottom); }
+.bottomnav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; background: var(--white); border-top: 1px solid var(--grey-2); display: grid; grid-template-columns: repeat(6, 1fr); padding-bottom: env(safe-area-inset-bottom); }
 .bottomnav a { height: var(--nav-h); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-decoration: none; font-size: 12px; font-weight: 600; color: var(--grey-4); position: relative; }
 .bottomnav a svg { width: 24px; height: 24px; }
 .bottomnav a.on { color: var(--black); }
@@ -261,3 +261,5 @@ table.packing td { vertical-align: middle; }
 @media (max-width: 959px) { .dash > .c3 { display: inline-block; width: calc(50% - 6px); margin-top: 0 !important; margin-bottom: 12px; } .dash > .c3:nth-child(odd) { margin-right: 12px; } }
 table.packing td:first-child { white-space: normal; min-width: 220px; max-width: 360px; }
 .tablewrap.tall { max-height: calc(100vh - 230px); }
+
+.sheet .li svg { width: 22px; height: 22px; flex: none; }

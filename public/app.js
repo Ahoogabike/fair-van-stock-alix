@@ -245,6 +245,7 @@ const ICONS = {
   down: '<path d="M12 4v12M6 11l6 6 6-6M4 20h16"/>',
   low: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   truck: '<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M6 10h5"/>',
 };
 function icon(name) {
@@ -399,9 +400,20 @@ function sideNav(page) {
 function bottomNav(page) {
   const cur = page === 'van' ? 'vans' : page;
   const mine = myAlerts().filter((a) => a.severity !== 'info').length;
-  return h('nav', { class: 'bottomnav' }, [['home', 'Home', 'home'], ['vans', role() === 'rep' ? 'My van' : 'Vans', 'van'], ['log', 'Log', 'log'], ['report', 'Report', 'report'], ['alerts', 'Alerts', 'alert']]
-    .map(([id, label, ic]) => h('a', { href: `#/${id}`, class: cur === id ? 'on' : '' }, icon(ic), label,
-      id === 'alerts' && mine ? h('span', { class: 'count' }, mine) : null)));
+  const main = ['home', 'vans', 'log', 'report', 'alerts'];
+  const more = NAV.filter(([id]) => allowedPages().includes(id) && !main.includes(id));
+  const label = { home: 'Home', vans: role() === 'rep' ? 'My van' : 'Vans', log: 'Log', report: 'Report', alerts: 'Alerts' };
+  const icons = { home: 'home', vans: 'van', log: 'log', report: 'report', alerts: 'alert' };
+  return h('nav', { class: 'bottomnav' },
+    main.map((id) => h('a', { href: `#/${id}`, class: cur === id ? 'on' : '' }, icon(icons[id]), label[id],
+      id === 'alerts' && mine ? h('span', { class: 'count' }, mine) : null)),
+    h('a', { href: '#', class: more.some(([id]) => id === cur) ? 'on' : '', onclick: (e) => {
+      e.preventDefault();
+      const close = openSheet('More', h('div', { class: 'list' }, more.map(([id, l, ic]) => h('a', { class: 'li tap', href: `#/${id}`, style: 'text-decoration:none', onclick: () => close() },
+        icon(ic), h('span', { class: 'name grow' }, l),
+        id === 'restocks' && pendingRestocks().length ? h('span', { class: 'pill red' }, pendingRestocks().length) : null,
+        id === 'inbox' && unread() ? h('span', { class: 'pill red' }, unread()) : null))));
+    } }, icon('menu'), 'More', unread() || pendingRestocks().length ? h('span', { class: 'count' }, '•') : null));
 }
 
 // ============================================================ login: name, then personal PIN
