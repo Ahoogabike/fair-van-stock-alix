@@ -64,7 +64,7 @@ export function restockNeeds(state, today = todayISO()) {
 // What a person may see. Van responsibles (role rep) only get their own van, their own garage and
 // what concerns them. Used by the server before sending data, so nothing else reaches their phone.
 export function scopeState(state, person) {
-  const people = (state.people || []).map(({ pin_hash, ...p }) => ({ ...p, has_pin: !!pin_hash }));
+  const people = (state.people || []).map(({ pin_hash, access_key, ...p }) => ({ ...p, has_link: !!access_key }));
   if (!person || person.role !== 'rep') return { ...state, people, scope: { role: person?.role || 'admin' } };
   const van = person.van_id || null, hold = person.location_id || null;
   const own = new Set([van, hold].filter(Boolean));
@@ -92,7 +92,7 @@ export function denyReason(person, action, body = {}, locKind = () => null) {
   const role = person.role;
   if (role === 'admin') return null;
   const opsOnly = ['fairs', 'locations', 'export', 'cron', 'snooze', 'odoo_test', 'stock_any'];
-  const adminOnly = ['items', 'people', 'settings', 'pin'];
+  const adminOnly = ['items', 'people', 'settings', 'link'];
   if (adminOnly.includes(action)) return 'Only an admin can change this';
   if (role === 'ops') return null;
   if (opsOnly.includes(action)) return 'Only Julia or an admin can do this';

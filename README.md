@@ -3,7 +3,7 @@
 Tracks what is packed in the three fair vans, stock at each holder, and when giveaways run out, so no fair starts short.
 
 - **Stack:** one Cloudflare Worker (API + static app) and Cloudflare D1 (shared SQLite). No build step, no framework.
-- **Access:** pick your name, enter your personal PIN; the phone stays logged in. What you see depends on your role.
+- **Access:** everyone opens the app from their own personal link and lands in their own view; the phone stays logged in. No passwords or PINs.
 - **Deploys:** push to GitHub `main` and Cloudflare redeploys.
 
 ## First deploy (about 15 minutes)
@@ -20,9 +20,9 @@ npx wrangler d1 create ahooga-fair-vans
 # 2. Create the tables and load the items, vans, holders, people and 2027 fairs
 npm run db:init:remote
 
-# 3. Your admin PIN (to log in as Alix the first time) and a random secret for logins
-npx wrangler secret put ADMIN_PIN
-npx wrangler secret put SESSION_SECRET   # any long random text, e.g. from a password generator
+# 3. Your admin key: long random text (30+ characters, e.g. from a password generator).
+#    Your first login is https://<app>/?k=<ADMIN_KEY>
+npx wrangler secret put ADMIN_KEY
 
 # 4. Deploy
 npm run deploy
@@ -57,7 +57,7 @@ Emails go out on every after-fair report (immediately), on new alerts (checked h
 
 ### Tighter access (optional)
 
-Personal PINs are the login. For an extra layer, you can put the Worker behind Cloudflare Access (Zero Trust, free up to 50 users) with one-time email codes.
+Personal links are the login. For an extra layer, you can put the Worker behind Cloudflare Access (Zero Trust, free up to 50 users) with one-time email codes.
 
 ## Broken kit → Julia, immediately
 
@@ -103,13 +103,13 @@ npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_res
 | Sales ops | Julia | All vans and holders, **Low stock**, dashboard, fairs, restocks, stock checks, exports, holder addresses. |
 | Admin | Alix | Everything, plus **Packing list**, items, people, PINs and settings. |
 
-**First login:** log in as Alix with `ADMIN_PIN`, then Admin → People → each person → set a 4 to 8 digit PIN (and their van, garage, email). Hand PINs over in person. Setting a new PIN logs that person out everywhere. Five wrong PINs lock that person for 15 minutes. `ADMIN_PIN` always works for admins, as a recovery key.
+**Personal links.** Open `https://<app>/?k=<ADMIN_KEY>` once to get in as Alix. Then Admin → People → **Create link** next to each person, and send it to them (email and WhatsApp buttons are there). They tap it, land in their own view, and the phone stays logged in; the key is removed from the address bar straight away. Treat a link like a key: anyone who has it sees that person's view. If a link gets forwarded or a phone is lost, open the person and press **New link**: the old one stops working everywhere. `ADMIN_KEY` always works for the first admin, as a recovery key.
 
 **Packing list** (Alix): one table of all items × vans. Default minimum plus a column per van: a number overrides, `0` = not needed in that van, `✓` = needed without minimum, empty = default. Kit numbers are how many must be packed. Saves as you leave the cell. Click an item to edit unit, weight, Odoo mapping or remove it.
 
 **Low stock** (Julia): every consumable at every holder and van against what the fairs in the look-ahead window need. *Gap* = what holders and vans together can't cover, i.e. what to order from the supplier. Also shows vans below minimum, restocks waiting for an address and stock checks due.
 
-**Upgrading a database created before this version:** `npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/003_access.sql`, then set `ADMIN_PIN` and `SESSION_SECRET`. `TEAM_PIN` is no longer used.
+**Upgrading a database created before this version:** run `migrations/003_access.sql` and `migrations/004_links.sql` once, then set `ADMIN_KEY`. `TEAM_PIN`, `ADMIN_PIN` and `SESSION_SECRET` are no longer used.
 
 ## On the phone
 
@@ -168,7 +168,7 @@ Red = the fair is within 7 days, or nobody has the stock. All thresholds are in 
 ```bash
 npm install
 npm run db:init:local
-printf "ADMIN_PIN=1234\nSESSION_SECRET=dev\n" > .dev.vars
+printf "ADMIN_KEY=local-admin-key-1234567890\n" > .dev.vars   # then open http://localhost:8787/?k=local-admin-key-1234567890
 npm run dev        # http://localhost:8787
 ```
 

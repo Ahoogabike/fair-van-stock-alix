@@ -20,10 +20,8 @@ export default {
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       const p = url.pathname.replace(/\/+$/, '');
-      if (p === '/api/people-public' && request.method === 'GET') return json(await peoplePublic(env.DB));
-      if (p === '/api/login' && request.method === 'POST') return await login(env, await request.json().catch(() => ({})));
       const who = await authPerson(env, request);
-      if (!who) return bad('Please log in again', 401);
+      if (!who) return bad('This link is not valid (any more). Ask Alix for your personal link.', 401);
       return await route(request, env, ctx, url, who);
     } catch (e) {
       console.error(e);
@@ -75,12 +73,15 @@ async function route3(req, env, ctx, url, p, m, body, db) {
     const who = await db.prepare('SELECT * FROM people WHERE id = ?').bind(url.__who).first();
     return json({ ...scopeState(st, who), me: who ? { id: who.id, name: who.name, role: who.role, van_id: who.van_id, location_id: who.location_id } : null });
   }
-  if (p === '/api/people/pin' && m === 'PUT') {
-    const pin = String(body.pin || '');
-    if (!/^\d{4,8}$/.test(pin)) throw new Error('PIN must be 4 to 8 digits');
-    await db.prepare('UPDATE people SET pin_hash = ? WHERE id = ?').bind(await pinHash(env, body.id, pin), body.id).run();
-    await db.prepare('DELETE FROM login_fails WHERE person_id = ?').bind(body.id).run();
-    return json({ ok: true });
+  if (p === '/api/people/link' && m === 'POST') {
+    const row = await db.prepare('SELECT access_key FROM people WHERE id = ?').bind(body.id).first();
+    if (!row) throw new Error('Unknown person');
+    let key = row.access_key;
+    if (!key || body.regenerate) {
+      key = newKey();
+      await db.prepare('UPDATE people SET access_key = ? WHERE id = ?').bind(key, body.id).run();
+    }
+    return json({ ok: true, key });
   }
 
   if (p === '/api/movement' && m === 'POST') return json(await postMovement(db, body));
@@ -656,57 +657,27 @@ async function restockAction(env, id, action, b, whoId) {
   }
 }
 
-// ------------------------------------------------------------------ access: personal PINs, tokens, permissions
-const enc = new TextEncoder();
-const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-const secretOf = (env) => env.SESSION_SECRET || `fv:${env.ADMIN_PIN || 'dev'}`;
-async function sha(text) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(text))); }
-async function hmac(env, msg) {
-  const key = await crypto.subtle.importKey('raw', enc.encode(secretOf(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
-}
-const pinHash = (env, id, pin) => sha(`${secretOf(env)}:${id}:${pin}`);
-const TOKEN_DAYS = 120;
-
-async function peoplePublic(db) {
-  return (await db.prepare('SELECT id, name, role, van_id, pin_hash FROM people ORDER BY sort, name').all()).results
-    .map((p) => ({ id: p.id, name: p.name, role: p.role, van_id: p.van_id, has_pin: !!p.pin_hash }));
-}
-
-async function login(env, b) {
-  const db = env.DB;
-  const p = await db.prepare('SELECT * FROM people WHERE id = ?').bind(b.personId || '').first();
-  if (!p) return bad('Unknown person', 400);
-  const lock = await db.prepare('SELECT * FROM login_fails WHERE person_id = ?').bind(p.id).first();
-  if (lock?.locked_until && lock.locked_until > now()) return bad('Too many wrong PINs. Try again in 15 minutes or ask Alix.', 429);
-  const pin = String(b.pin || '');
-  const ok = (p.pin_hash && p.pin_hash === (await pinHash(env, p.id, pin))) || (p.role === 'admin' && env.ADMIN_PIN && pin === env.ADMIN_PIN);
-  if (!ok) {
-    const count = (lock?.count || 0) + 1;
-    await db.prepare('INSERT INTO login_fails (person_id, count, locked_until) VALUES (?, ?, ?) ON CONFLICT(person_id) DO UPDATE SET count = excluded.count, locked_until = excluded.locked_until')
-      .bind(p.id, count >= 5 ? 0 : count, count >= 5 ? new Date(Date.now() + 15 * 60000).toISOString() : null).run();
-    await new Promise((r) => setTimeout(r, 400));
-    return bad(p.pin_hash || p.role === 'admin' ? 'Wrong PIN' : 'No PIN set for you yet. Ask Alix.', 401);
-  }
-  await db.prepare('DELETE FROM login_fails WHERE person_id = ?').bind(p.id).run();
-  const exp = Date.now() + TOKEN_DAYS * 86400000;
-  const token = `${p.id}.${exp}.${await hmac(env, `${p.id}.${exp}.${p.pin_hash || ''}`)}`;
-  return json({ token, me: { id: p.id, name: p.name, role: p.role, van_id: p.van_id, location_id: p.location_id } });
+// ------------------------------------------------------------------ access: personal links, permissions
+// Each person has a long random key; their link is https://<app>/?k=KEY. The app keeps the key on the phone
+// and sends it with every request. ADMIN_KEY (a secret) always works for the first admin, to get started.
+function newKey() {
+  const b = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 async function authPerson(env, req) {
-  const t = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  const [id, exp, sig] = t.split('.');
-  if (!id || !exp || !sig || Number(exp) < Date.now()) return null;
-  const p = await env.DB.prepare('SELECT * FROM people WHERE id = ?').bind(id).first();
-  if (!p) return null;
-  return sig === (await hmac(env, `${p.id}.${exp}.${p.pin_hash || ''}`)) ? p : null;
+  const key = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (key.length < 16) return null;
+  if (env.ADMIN_KEY && key === env.ADMIN_KEY) {
+    return env.DB.prepare("SELECT * FROM people WHERE role = 'admin' ORDER BY sort, name LIMIT 1").first();
+  }
+  return env.DB.prepare('SELECT * FROM people WHERE access_key = ?').bind(key).first();
 }
 
 function permission(who, p, m, b) {
   const map = [
     [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
-    [/^\/api\/items/, 'items'], [/^\/api\/people\/pin$/, 'pin'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
+    [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
     [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
   ];

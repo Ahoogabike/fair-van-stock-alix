@@ -8,10 +8,18 @@ import {
 let S = null;            // server state, indexed
 let ALERTS = [];
 let me = '';
+// Personal link: https://app/?k=KEY. The key is kept on the phone and removed from the address bar.
+{
+  const k = new URLSearchParams(location.search).get('k');
+  if (k) {
+    if (k !== localStorage.getItem('fv_token')) for (const x of ['fv_state', 'fv_drafts']) localStorage.removeItem(x);
+    localStorage.setItem('fv_token', k);
+    history.replaceState(null, '', location.pathname + location.hash);
+  }
+}
 let token = localStorage.getItem('fv_token') || '';
 let needLogin = !token;
-let PEOPLE = null;      // names for the login picker
-let loginFor = null;    // person picked, waiting for PIN
+let PEOPLE = null;      // preview only: names for the "open as" picker
 let sheetOpen = false;
 const openCats = new Set(['bikes', 'stand', 'marketing', 'tools']);
 const ui = { alertsFilter: 'all', fairsFilter: 'upcoming', fairsVan: 'all', adminTab: 'items', adminCat: 'all',
@@ -150,19 +158,20 @@ function myScopeAlerts() {
 }
 
 async function loadPeople() {
+  if (!window.__PREVIEW__) return render();
   try { PEOPLE = await (await fetch('/api/people-public')).json(); } catch { PEOPLE = null; }
   render();
 }
 
 function logout() {
-  token = ''; me = ''; S = null; loginFor = null; needLogin = true;
+  token = ''; me = ''; S = null; needLogin = true;
   for (const k of ['fv_token', 'fv_state', 'fv_drafts']) localStorage.removeItem(k);
   L = null; R = null;
   loadPeople();
 }
 
 async function refresh(quiet = true) {
-  if (needLogin) { if (!PEOPLE) loadPeople(); else render(); return; }
+  if (needLogin) { if (window.__PREVIEW__ && !PEOPLE) loadPeople(); else render(); return; }
   if (QUEUE.length && navigator.onLine) await flushQueue();
   try {
     const res = await rawFetch('/api/state', 'GET');
@@ -263,6 +272,8 @@ function openSheet(title, ...content) {
       ...content));
   root.replaceChildren(bg);
   sheetOpen = true;
+  const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
+  document.addEventListener('keydown', onKey);
   return close;
 }
 
@@ -313,7 +324,7 @@ window.addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz
 
 function render() {
   const app = document.getElementById('app');
-  if (needLogin) return app.replaceChildren(loginFor ? loginView(loginFor) : pickerView());
+  if (needLogin) return app.replaceChildren(window.__PREVIEW__ ? pickerView() : noLinkView());
   if (!S || !person()) return;
   const y = window.scrollY;
   const r = route();
@@ -359,7 +370,7 @@ function topbar() {
     h('a', { class: 'brand', href: '#/' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')),
     h('div', { class: 'spacer' }),
     h('a', { class: 'chip-btn bell', href: '#/inbox', 'aria-label': `Inbox, ${n} unread` }, icon('bell'), n ? h('span', { class: 'badge' }, n) : null),
-    h('button', { class: 'chip-btn', onclick: () => { if (confirm(`Log out ${myName()}?${QUEUE.length ? ` ${QUEUE.length} entries still sync in the background.` : ''}`)) logout(); } }, icon('user'), myName()));
+    h('button', { class: 'chip-btn', onclick: () => { if (confirm(`Log out ${myName()}? You'll need your personal link to get back in.${QUEUE.length ? ` ${QUEUE.length} entries still sync in the background.` : ''}`)) logout(); } }, icon('user'), myName()));
 }
 
 const NAV = [
@@ -397,36 +408,22 @@ function bottomNav(page) {
 const ROLE_LABEL = { rep: 'Van responsible', ops: 'Sales ops', admin: 'Admin' };
 function brandBlock() { return h('div', { class: 'brand' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')); }
 
-function pickerView() {
-  if (!PEOPLE) return h('div', { class: 'picker' }, brandBlock(), h('h1', null, 'Loading…'),
-    h('button', { class: 'btn primary', onclick: loadPeople }, 'Try again'));
+function noLinkView() {
   return h('div', { class: 'picker' }, brandBlock(),
-    h('h1', null, 'Who are you?'),
-    h('p', { class: 'muted' }, 'Pick your name, then enter your PIN. This phone stays logged in.'),
-    h('div', { class: 'people' }, PEOPLE.map((p) => h('button', { onclick: () => { loginFor = p; render(); } },
-      p.name, h('small', null, [ROLE_LABEL[p.role] || p.role, p.has_pin || p.role === 'admin' ? '' : ' · no PIN yet'].join(''))))));
+    h('h1', null, 'Open your personal link'),
+    h('p', { class: 'muted' }, 'This app opens from the link Alix sent you. Tap it on this phone and you stay logged in.'),
+    h('p', { class: 'muted' }, 'Lost it, or it stopped working? Ask Alix for a new one.'));
 }
 
-function loginView(p) {
-  const input = h('input', { class: 'in', type: 'password', inputmode: 'numeric', autocomplete: 'current-password', placeholder: '••••', 'aria-label': `PIN for ${p.name}`, maxlength: 8 });
-  const msg = h('p', { class: 'muted', style: 'min-height:24px' }, window.__PREVIEW__ ? 'Preview: any PIN works.' : p.has_pin || p.role === 'admin' ? '' : 'You have no PIN yet. Ask Alix to set one.');
-  const submit = async () => {
-    msg.textContent = 'Checking…';
-    try {
-      const res = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ personId: p.id, pin: input.value.trim() }) });
-      const data = await res.json();
-      if (!res.ok) { msg.textContent = data.error || 'Wrong PIN'; input.value = ''; input.focus(); return; }
-      token = data.token; localStorage.setItem('fv_token', token);
-      needLogin = false; loginFor = null; window.__H = '#/'; if (!window.__PREVIEW__) location.hash = '#/';
-      await refresh(false);
-    } catch { msg.textContent = 'No connection. Log in once with signal.'; }
-  };
-  input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
-  setTimeout(() => input.focus(), 50);
+// Preview only: open the app as any person, to compare what each role sees
+function pickerView() {
+  if (!PEOPLE) return h('div', { class: 'picker' }, brandBlock(), h('h1', null, 'Loading…'));
   return h('div', { class: 'picker' }, brandBlock(),
-    h('h1', null, `Hi ${p.name}`), msg, input,
-    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: submit }, 'Log in'),
-    h('button', { class: 'btn block', style: 'margin-top:10px;background:transparent;color:#fff;border-color:#333', onclick: () => { loginFor = null; render(); } }, 'Not me'));
+    h('h1', null, 'Open as…'),
+    h('p', { class: 'muted' }, 'Preview: in the real app each person opens their own link and lands straight in their view.'),
+    h('div', { class: 'people' }, PEOPLE.map((p) => h('button', { onclick: async () => {
+      token = `preview.${p.id}`; localStorage.setItem('fv_token', token); needLogin = false; window.__H = '#/'; await refresh(false);
+    } }, p.name, h('small', null, ROLE_LABEL[p.role] || p.role)))));
 }
 
 // ============================================================ home (mobile)
@@ -1528,10 +1525,11 @@ function addressSheet(x) {
 
 function adminPeople() {
   return h('div', null,
-    h('p', { class: 'small muted' }, 'People with “Notify” and an email get after-fair reports, new alerts and the weekly digest by email.'),
+    h('p', { class: 'small muted' }, 'Each person opens the app from their own link and lands in their view: van responsibles only see their van. Treat a link like a key: send it only to that person. “New link” in their card switches the old one off. People with “Notify” and an email get reports, alerts and the digest by email.'),
     h('div', { class: 'list' }, S.people.map((p) => h('div', { class: 'li tap', onclick: () => personSheet(p) },
       h('div', { class: 'grow' }, h('div', { class: 'name' }, p.name, p.notify ? h('span', { class: 'pill y', style: 'margin-left:6px' }, 'Notify') : null),
-        h('div', { class: 'sub' }, [ROLE_LABEL[p.role] || p.role, p.location_id ? locName(p.location_id) : null, p.van_id ? locName(p.van_id) : null, p.email, p.has_pin ? 'PIN set' : 'no PIN'].filter(Boolean).join(' · '))),
+        h('div', { class: 'sub' }, [ROLE_LABEL[p.role] || p.role, p.location_id ? locName(p.location_id) : null, p.van_id ? locName(p.van_id) : null, p.email].filter(Boolean).join(' · '))),
+      h('button', { class: 'btn sm', onclick: (e) => { e.stopPropagation(); copyLink(p, false); } }, p.has_link ? 'Copy link' : 'Create link'),
       h('span', { class: 'muted' }, '›')))),
     h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: () => personSheet(null) }, '+ Add person'));
 }
@@ -1545,20 +1543,18 @@ function personSheet(p) {
   const van = h('select', { class: 'in' }, [['', 'None'], ...S.vans.map((x) => [x.id, x.name])].map(([v, n]) => h('option', { value: v, selected: v === (d.van_id || '') }, n)));
   const email = h('input', { class: 'in', type: 'email', value: d.email || '', placeholder: 'name@ahooga.bike' });
   const notify = h('input', { type: 'checkbox', checked: d.notify });
-  const pinIn = h('input', { class: 'in grow', type: 'password', inputmode: 'numeric', maxlength: 8, placeholder: 'New PIN (4-8 digits)', autocomplete: 'new-password' });
   const close = openSheet(isNew ? 'Add person' : d.name,
     h('label', { class: 'f' }, 'Name'), name,
     h('label', { class: 'f' }, 'Access'), roleSel,
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Holds stock at'), loc), h('div', null, h('label', { class: 'f' }, 'Drives van'), van)),
     h('label', { class: 'f' }, 'Email'), email,
     h('label', { class: 'check' }, notify, 'Notify on reports, alerts and weekly digest'),
-    isNew ? h('p', { class: 'small muted' }, 'Save first, then set a PIN.') : h('div', { class: 'card', style: 'margin-top:12px' },
-      h('div', { class: 'row' }, h('div', { class: 'name grow' }, 'Personal PIN'), h('span', { class: `pill ${d.has_pin ? 'green' : 'amber'}` }, d.has_pin ? 'PIN set' : 'No PIN yet')),
-      h('p', { class: 'small muted' }, 'Give it to them in person. Setting a new PIN logs them out on every phone.'),
-      h('div', { class: 'row' }, pinIn, h('button', { class: 'btn sm dark', onclick: async () => {
-        if (!/^\d{4,8}$/.test(pinIn.value)) return toast('PIN must be 4 to 8 digits', true);
-        if (await act(() => api('/api/people/pin', 'PUT', { id: d.id, pin: pinIn.value }), `PIN set for ${d.name}`)) { pinIn.value = ''; }
-      } }, 'Set PIN'))),
+    isNew ? h('p', { class: 'small muted' }, 'Save first, then create their link.') : h('div', { class: 'card', style: 'margin-top:12px' },
+      h('div', { class: 'row' }, h('div', { class: 'name grow' }, 'Personal link'), h('span', { class: `pill ${d.has_link ? 'green' : 'amber'}` }, d.has_link ? 'Active' : 'Not created yet')),
+      h('p', { class: 'small muted' }, `Opens the app straight into ${d.name}'s view on any phone. A new link switches the old one off everywhere.`),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn sm primary', onclick: () => copyLink(d, false) }, d.has_link ? 'Copy link' : 'Create link'),
+        d.has_link ? h('button', { class: 'btn sm', onclick: () => { if (confirm(`Make a new link for ${d.name}? The current one stops working.`)) copyLink(d, true); } }, 'New link') : null)),
     h('div', { class: 'row', style: 'margin-top:16px' },
       isNew ? null : h('button', { class: 'btn', onclick: async () => { if (confirm(`Remove ${d.name}?`) && await act(() => api(`/api/people/${d.id}`, 'DELETE'), 'Removed')) close(); } }, 'Remove'),
       h('button', { class: 'btn primary grow', onclick: async () => {
@@ -1566,6 +1562,26 @@ function personSheet(p) {
         const id = d.id || name.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
         if (await act(() => api('/api/people', 'PUT', { id, name: name.value.trim(), role: roleSel.value, location_id: loc.value || null, van_id: van.value || null, email: email.value.trim() || null, notify: notify.checked, sort: d.sort }), 'Saved')) close();
       } }, 'Save')));
+}
+
+async function copyLink(p, regenerate) {
+  try {
+    const { key } = await api('/api/people/link', 'POST', { id: p.id, regenerate });
+    const url = `${location.origin}/?k=${encodeURIComponent(key)}`;
+    let copied = false;
+    try { await navigator.clipboard.writeText(url); copied = true; } catch { /* clipboard blocked: show it */ }
+    const field = h('input', { class: 'in', value: url, readonly: true, onfocus: (e) => e.target.select() });
+    const subject = encodeURIComponent('Your Ahooga Fair Vans link');
+    const bodyTxt = encodeURIComponent(`Hi ${p.name},\n\nThis is your personal link to the Ahooga Fair Vans app. Open it on your phone and add it to your home screen:\n${url}\n\nDon't forward it: it logs in as you.`);
+    openSheet(`${p.name}'s link`,
+      h('p', { class: 'muted', style: 'margin-top:0' }, copied ? 'Copied. Send it only to them.' : 'Copy it and send it only to them.'),
+      field,
+      h('div', { class: 'row wrap', style: 'margin-top:12px' },
+        p.email ? h('a', { class: 'btn sm primary', href: `mailto:${p.email}?subject=${subject}&body=${bodyTxt}` }, `Email to ${p.email}`) : null,
+        h('a', { class: 'btn sm', href: `https://wa.me/?text=${bodyTxt}`, target: '_blank', rel: 'noopener' }, 'WhatsApp')),
+      regenerate ? h('div', { class: 'warn' }, 'The previous link no longer works.') : null);
+    await refresh();
+  } catch (e) { toast(e.message, true); }
 }
 
 function adminSettings() {
