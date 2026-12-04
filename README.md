@@ -101,7 +101,7 @@ npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_res
 |---|---|---|
 | Van responsible (rep) | Daniel, Kara, Mark, Stuart | Only their own van and garage: checklist, log movements, after-fair report, their alerts and restocks, their inbox. The server only sends them that data. |
 | Sales ops | Julia | All vans and holders, **Low stock**, dashboard, fairs, restocks, stock checks, exports, holder addresses. |
-| Admin | Alix | Everything, plus **Packing list**, items, people, PINs and settings. |
+| Admin | Alix | Everything, plus **Packing list**, items, people, personal links and settings. |
 
 **Personal links.** Open `https://<app>/?k=<ADMIN_KEY>` once to get in as Alix. Then Admin → People → **Create link** next to each person, and send it to them (email and WhatsApp buttons are there). They tap it, land in their own view, and the phone stays logged in; the key is removed from the address bar straight away. Treat a link like a key: anyone who has it sees that person's view. If a link gets forwarded or a phone is lost, open the person and press **New link**: the old one stops working everywhere. `ADMIN_KEY` always works for the first admin, as a recovery key.
 
