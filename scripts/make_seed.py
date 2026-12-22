@@ -37,19 +37,19 @@ locations = [
          address=json.dumps({"name": "Brain E-Log", "street": "1A Boulevard de la Technicité", "zip": "7110",
                              "city": "Houdeng-Goegnies", "country": "BE"})),
     dict(id="daniel", name="Daniel's garage", kind="holder", country="DE", sort=2),
-    dict(id="kara", name="Kara's garage", kind="holder", country="BE", sort=3),
+    dict(id="cara", name="Cara's garage", kind="holder", country="BE", sort=3),
     dict(id="julia", name="Julia (buffer)", kind="holder", country="BE", sort=4),
     dict(id="mark", name="Mark (UK)", kind="holder", country="UK", sort=5),
     dict(id="brussels", name="Brussels office", kind="destination", country="BE", sort=6),
     dict(id="big-de", name="Big Van DE", kind="van", country="DE", home_holder_id="daniel", payload_kg=950, bikes=0, sort=10, odoo_location_id=217),  # Not for Sale/MAN TGE Van (2-KFE-920)
-    dict(id="small-be", name="Small Van BE", kind="van", country="BE", home_holder_id="kara", payload_kg=None, bikes=0, sort=11, odoo_location_id=176),  # Not for Sale/Pink van (2-HUA-742)
+    dict(id="small-be", name="Small Van BE", kind="van", country="BE", home_holder_id="cara", payload_kg=None, bikes=0, sort=11, odoo_location_id=176),  # Not for Sale/Pink van (2-HUA-742)
     dict(id="uk", name="New Van UK", kind="van", country="UK", home_holder_id="mark", payload_kg=None, bikes=0, sort=12),
 ]
 
 people = [
     dict(id="daniel", name="Daniel", role="rep", location_id="daniel", van_id="big-de", notify=0, sort=1),
-    dict(id="kara", name="Kara", role="rep", location_id="kara", van_id="small-be", notify=0, sort=2),
-    dict(id="cara", name="Cara", role="rep", location_id=None, van_id=None, notify=0, sort=3),
+    dict(id="cara", name="Cara", role="rep", location_id="cara", van_id="small-be", notify=0, sort=2),
+    dict(id="harold", name="Harold", role="rep", location_id=None, van_id="small-be", notify=0, sort=3),
     dict(id="stuart", name="Stuart", role="rep", location_id=None, van_id=None, notify=0, sort=3.5),
     dict(id="mark", name="Mark", role="rep", location_id="mark", van_id="uk", notify=0, sort=4),
     dict(id="julia", name="Julia", role="ops", location_id="julia", van_id=None, notify=1, sort=5),

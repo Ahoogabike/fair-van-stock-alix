@@ -100,7 +100,7 @@ npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_res
 
 | Role | Who | Sees and does |
 |---|---|---|
-| Van responsible (rep) | Daniel, Kara, Mark, Stuart, Cara | Their own van, plus any van they are set as **van responsible** for at an upcoming fair (Cara: Big Van DE for Dresden, Hamburg, Hannover), and their garage: checklist, log movements, after-fair report (with a copy to their own email), alerts, restocks, **On the way**, **My garage**, **Van routes**, inbox. The server only sends them that data. |
+| Van responsible (rep) | Daniel (Big Van DE), Cara and Harold (Small Van BE), Mark (UK), Stuart (occasional) | Their own van, plus any van they are set as **van responsible** for at an upcoming fair (Cara also drives Big Van DE for Dresden, Hamburg, Hannover), and their garage: checklist, log movements, after-fair report (with a copy to their own email), alerts, restocks, **On the way**, **My garage**, **Van routes**, inbox. The server only sends them that data. |
 | Sales ops | Julia | All vans and holders, **Low stock**, dashboard, fairs, restocks, stock checks, exports, holder addresses. |
 | Admin | Alix | Everything, plus **Packing list**, items, people, personal links and settings. |
 
@@ -133,7 +133,7 @@ npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_res
 | Table | What it holds |
 |---|---|
 | `items` | The checklist. Kit (packed / missing / broken / N/A) or consumable (quantity). Category, contact, per-language flag, unit, box size, minimum per fair (default + per-van override), weight, note. |
-| `locations` | Holders (Brainlog, Daniel, Kara, Julia, Mark), vans (home holder, payload, bikes), Brussels office (return destination). |
+| `locations` | Holders (Brainlog, Daniel, Cara, Julia, Mark), vans (home holder, payload, bikes), Brussels office (return destination). |
 | `stock` | Quantity per location + item + language. Vans are locations, so van contents live here too. |
 | `van_kit` | Kit status per van. |
 | `fairs` | Name, dates, country, languages, van, status. Seeded from the 2027 fairs sheet (only name, dates, country and van are kept). |
