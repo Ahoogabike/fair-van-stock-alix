@@ -66,7 +66,7 @@ export async function ticket(env, settings, { key, title, text, requesters = [] 
     await db.prepare('UPDATE odoo_tickets SET updated_at = ? WHERE key = ?').bind(new Date().toISOString(), key).run();
     return { ticketId: open.ticket_id, updated: true };
   }
-  const teamId = Number(settings.odoo_ticket_team_id) || 8;
+  const teamId = Number(settings.odoo_ticket_team_id) || 20;
   // Default assignee: Julia's own email from People (no addresses in the code)
   const login = String(settings.odoo_ticket_assignee || '').trim() || (await db.prepare("SELECT email FROM people WHERE id = 'julia'").first())?.email || '';
   const assignee = await userId(env, login);
@@ -98,7 +98,7 @@ export async function closeTicket(env, settings, key, text) {
   if (!open) return;
   if (ticketsOn(env, settings)) {
     await post(env, open.ticket_id, text, []);
-    const stage = await closedStage(env, Number(settings.odoo_ticket_team_id) || 8);
+    const stage = await closedStage(env, Number(settings.odoo_ticket_team_id) || 20);
     if (stage) await odoo(env, 'helpdesk.ticket', 'write', [[open.ticket_id], { stage_id: stage }]);
   }
   await db.prepare('UPDATE odoo_tickets SET closed_at = ? WHERE key = ?').bind(new Date().toISOString(), key).run();

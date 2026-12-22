@@ -1805,7 +1805,7 @@ function odooSettingsCard() {
   };
   const repl = pick('replacement_notify'), rest = pick('restock_notify');
   const tickOn = h('input', { type: 'checkbox', checked: String(S.settings.odoo_tickets ?? '1') !== '0' });
-  const tickTeam = num('odoo_ticket_team_id', '8 = Supply Chain');
+  const tickTeam = num('odoo_ticket_team_id', '20 = Fair van stocking');
   const tickUser = h('input', { class: 'in', value: S.settings.odoo_ticket_assignee || '', placeholder: 'Julia’s Odoo login (default)' });
   const ccSel = new Set(String(S.settings.odoo_ticket_cc ?? 'alix').split(',').filter(Boolean));
   const ccBox = h('div', { class: 'chips' });
