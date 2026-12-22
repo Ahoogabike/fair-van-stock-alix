@@ -2036,20 +2036,17 @@ function helpSheet() {
 }
 
 // ============================================================ van readiness gauge: a van that fills up like a battery
-let gaugeSeq = 0;
 function vanGauge(vanId, { dark = false, big = false } = {}) {
   const r = vanReadiness(S, vanId);
   const pct = Math.max(0, Math.min(100, r.pct));
-  const id = `vg${++gaugeSeq}`;
   const fill = pct >= 100 ? 'var(--green)' : pct >= 40 ? 'var(--yellow)' : 'var(--red)';
   const line = dark ? '#fff' : 'var(--black)';
   const empty = dark ? 'rgba(255,255,255,.12)' : 'var(--grey-1)';
   const body = 'M6 8 h70 a3 3 0 0 1 3 3 v34 H6 a3 3 0 0 1 -3 -3 V11 a3 3 0 0 1 3 -3 Z M82 18 h17 a4 4 0 0 1 3.2 1.6 L112 33 a5 5 0 0 1 1 3 V42 a3 3 0 0 1 -3 3 H82 Z';
-  const x0 = 3, w = 110;
+  const fillW = Math.round((3 + (110 * pct) / 100) * 10) / 10;   // nested svg clips the fill: no url(#id), which some frames can't resolve
   const svg = `<svg viewBox="0 0 116 62" class="vangauge-svg" role="img" aria-label="${pct}% ready">
-    <defs><clipPath id="${id}"><path d="${body}"/></clipPath></defs>
     <path d="${body}" fill="${empty}"/>
-    <rect x="${x0}" y="0" width="${(w * pct) / 100}" height="62" fill="${fill}" clip-path="url(#${id})"><animate attributeName="width" from="0" to="${(w * pct) / 100}" dur=".7s" fill="freeze"/></rect>
+    <svg x="0" y="0" width="${fillW}" height="62" viewBox="0 0 ${fillW} 62" overflow="hidden"><path d="${body}" fill="${fill}"/></svg>
     <path d="${body}" fill="none" stroke="${line}" stroke-width="2.4" stroke-linejoin="round"/>
     <path d="M87 22 h11 l7 9 H87 Z" fill="none" stroke="${line}" stroke-width="1.8" stroke-linejoin="round"/>
     ${pct >= 100 ? `<path d="M45 14 l-8 14 h7 l-3 12 l10 -16 h-7 l3 -10 Z" fill="${line}"/>` : ''}
