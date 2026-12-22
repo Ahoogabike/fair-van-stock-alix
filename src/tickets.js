@@ -38,6 +38,8 @@ async function closedStage(env, teamId) {
 async function post(env, ticketId, text, partnerIds) {
   await odoo(env, 'helpdesk.ticket', 'message_post', [[ticketId]], {
     body: html(text), message_type: 'comment', subtype_xmlid: 'mail.mt_comment', partner_ids: partnerIds,
+    // The app may log into Odoo as someone who is also in copy (Alix): Odoo skips the author unless told otherwise
+    context: { mail_notify_author: true },
   });
 }
 
