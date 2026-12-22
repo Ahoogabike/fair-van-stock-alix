@@ -166,6 +166,15 @@ async function route3(req, env, ctx, url, p, m, body, db) {
     await saveConnections(env, body, url.__person?.name);
     return json(connectionsView(await withConnections(env)));
   }
+  if (p === '/api/tickets/test' && m === 'POST') {
+    const st = indexState(await loadState(db, env));
+    if (!ticketsOn(env, st.settings)) return json({ ok: false, error: 'Odoo tickets are off, or Odoo is not connected.' });
+    try {
+      const r = await ticket(env, st.settings, { key: `test:${Date.now()}`, title: 'Test ticket from the app', requesters: [url.__who],
+        text: `This is a test from the Fair vans app, sent by ${url.__person?.name || 'an admin'}.\n\nIf Julia and the people in copy got this by email, Odoo tickets work. You can close this ticket.` });
+      return json({ ok: true, ...r });
+    } catch (e) { return json({ ok: false, error: e.message }); }
+  }
   if (p === '/api/mail/test' && m === 'POST') {
     const me = await db.prepare('SELECT name, email FROM people WHERE id = ?').bind(url.__who).first();
     const to = String(body.to || me?.email || '').trim();
@@ -916,7 +925,7 @@ function permission(who, p, m, b) {
     [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
     [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/categories$/, 'items'], [/^\/api\/fairs\/sync$/, 'fairs'], [/^\/api\/types$/, 'items'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
-    [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/connections$/, 'settings'], [/^\/api\/mail\/test$/, 'settings'], [/^\/api\/restocks\//, 'restock'],
+    [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/connections$/, 'settings'], [/^\/api\/mail\/test$/, 'settings'], [/^\/api\/tickets\/test$/, 'settings'], [/^\/api\/restocks\//, 'restock'],
     [/^\/api\/shipments\/\d+\//, 'shipment_action'], [/^\/api\/shipments$/, 'shipment'], [/^\/api\/addresses/, 'addresses'],
   ];
   if (m === 'GET' && !p.startsWith('/api/export/')) return null;

@@ -1833,6 +1833,12 @@ function odooSettingsCard() {
       h('div', null, h('label', { class: 'f' }, 'Helpdesk team'), tickTeam),
       h('div', null, h('label', { class: 'f' }, 'Assign to (Odoo login)'), tickUser)),
     h('label', { class: 'f' }, 'Always in copy (plus whoever reported it and the van’s rep)'), ccBox,
+    h('div', { class: 'row wrap' }, h('button', { class: 'btn sm', onclick: async (e) => {
+      const box = e.target.parentNode.nextSibling;
+      box.replaceChildren(h('div', { class: 'small muted' }, 'Creating a test ticket…'));
+      try { const r = await api('/api/tickets/test', 'POST', {}); box.replaceChildren(r.ok ? h('div', { class: 'ok' }, `Test ticket created in Odoo${r.ref ? ' (#' + r.ref + ')' : ''}. Julia and the people in copy should get an email.`) : h('div', { class: 'warn' }, r.error)); }
+      catch (err) { box.replaceChildren(h('div', { class: 'warn' }, err.message)); }
+    } }, 'Create a test ticket')), h('div'),
     h('p', { class: 'small muted' }, 'One ticket per problem. Updates are posted on the same ticket, and the app closes it once the problem is solved. Odoo emails the people in copy. If Odoo is not reachable, the app sends an email instead.'),
     h('p', { class: 'small muted' }, 'Restocks: operation “Send to fair van”, BrainLog stock → the van’s Odoo location, delivery contact “Ahooga <van> – <fair>” with the confirmed address. Scheduled date = arrival date minus the working days above. Used at fair: counts that went down in an after-fair report leave the van location with this operation; empty = off.'),
     h('div', { class: 'row wrap' },
