@@ -443,7 +443,7 @@ const ROLE_LABEL = { rep: 'Van responsible', ops: 'Sales ops', admin: 'Admin' };
 function brandBlock() { return h('div', { class: 'brand' }, logo(), h('small', null, 'Fair vans')); }
 
 function noLinkView() {
-  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(VAN_PHOTO['big-de'])}")` }, brandBlock(),
+  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(PHOTOS.ride, 1600)}")` }, brandBlock(),
     h('h1', null, 'Open your personal link'),
     h('p', { class: 'muted' }, 'This app opens from the link Alix sent you. Tap it on this phone and you stay logged in.'),
     h('p', { class: 'muted' }, 'Lost it, or it stopped working? Ask Alix for a new one.'));
@@ -452,7 +452,7 @@ function noLinkView() {
 // Preview only: open the app as any person, to compare what each role sees
 function pickerView() {
   if (!PEOPLE) return h('div', { class: 'picker' }, brandBlock(), h('h1', null, 'Loading…'));
-  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(VAN_PHOTO['big-de'])}")` }, brandBlock(),
+  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(PHOTOS.ride, 1600)}")` }, brandBlock(),
     h('h1', null, 'Open as…'),
     h('p', { class: 'muted' }, 'Preview: in the real app each person opens their own link and lands straight in their view.'),
     h('div', { class: 'people' }, PEOPLE.map((p) => h('button', { onclick: async () => {
@@ -469,7 +469,7 @@ function homeView() {
   const ownVans = vans.filter((v) => isMine(v.id)), otherVans = vans.filter((v) => !isMine(v.id));
   const coming = incoming();
   return h('div', null,
-    hero(`Hi ${p.name}`, ownVans.length ? `${ownVans.map((v) => v.name).join(' & ')}` : 'Fair vans', vanPhoto(ownVans[0]?.id) || VAN_PHOTO['big-de']),
+    hero(`Hi ${p.name}`, ownVans.length ? `${ownVans.map((v) => v.name).join(' & ')}` : 'Fair vans', PHOTOS.ride),
     installHint(),
     closureBanner(),
     myRestocks().map(restockCard),
