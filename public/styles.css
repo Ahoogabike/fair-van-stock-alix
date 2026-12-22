@@ -1,23 +1,26 @@
 :root {
-  --black: #000;
-  --ink: #111;
-  --grey-1: #f4f4f2;
-  --grey-2: #e6e6e3;
-  --grey-3: #b9b9b5;
-  --grey-4: #6d6d69;
+  /* Ahooga website palette (ahooga.bike) */
+  --black: #272727;
+  --ink: #272727;
+  --grey-1: #f8f7f5;
+  --grey-2: #ebe9e3;
+  --grey-3: #b9b7b0;
+  --grey-4: #5e5e5e;
   --white: #fff;
-  --yellow: #ffd600;
-  --yellow-soft: #fff6c2;
-  --red: #d7261e;
-  --red-soft: #fde7e6;
-  --amber: #b86e00;
-  --amber-soft: #fff0d6;
+  --navy: #00297d;
+  --navy-dark: #002159;
+  --yellow: #f3ca3a;
+  --yellow-soft: #fcf3d3;
+  --red: #c8281f;
+  --red-soft: #fbe7e5;
+  --amber: #a86400;
+  --amber-soft: #fbeed6;
   --green: #1d7f3b;
   --green-soft: #e3f4e8;
-  --radius: 14px;
+  --radius: 18px;
   --tap: 52px;
   --nav-h: 68px;
-  --font: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  --font: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--grey-1); color: var(--ink); font-family: var(--font); font-size: 16px; -webkit-text-size-adjust: 100%; }
@@ -302,3 +305,59 @@ details.help { margin-top: 8px; }
 .pencil:hover, .pencil:focus-visible { background: var(--yellow); border-color: var(--yellow); }
 .chipedit { display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--grey-3); border-radius: 999px; background: transparent; padding: 8px 14px; font-weight: 700; cursor: pointer; }
 .chipedit svg { width: 16px; height: 16px; }
+
+
+/* ================= Ahooga website look ================= */
+h1, h2, h3, .name, .title { font-weight: 600; letter-spacing: normal; }
+h1 { font-size: 28px; line-height: 1.15; }
+h2 { font-size: 18px; }
+.topbar { background: var(--navy-dark); }
+.chip-btn { background: rgba(255, 255, 255, .12); }
+.brand { gap: 10px; letter-spacing: normal; font-weight: 600; }
+.brand .logo { height: 17px; width: auto; color: var(--white); display: block; }
+.brand small { color: rgba(255, 255, 255, .7); font-size: 14px; letter-spacing: normal; }
+.boot { color: var(--black); }
+.bell .badge { background: var(--yellow); }
+
+/* buttons: pills like the website */
+.btn { border-radius: 999px; border-width: 1.5px; font-weight: 600; }
+.btn.sm { border-radius: 999px; }
+.btn.primary { background: var(--navy); border-color: var(--navy); color: var(--white); }
+.btn.primary:hover { background: var(--navy-dark); border-color: var(--navy-dark); }
+.btn.dark { background: var(--black); border-color: var(--black); }
+.btn.ghost { background: transparent; }
+.bigbtn { border-radius: var(--radius); font-weight: 600; }
+.bigbtn.y { background: var(--navy); color: var(--white); }
+.bigbtn.k { background: var(--black); color: var(--white); }
+.chips button { font-weight: 600; border-width: 1px; }
+.chips button.on { background: var(--black); border-color: var(--black); }
+.pill { font-weight: 600; }
+.pill.lang { background: var(--navy); border-color: var(--navy); }
+.card { border-color: var(--grey-2); box-shadow: 0 1px 2px rgba(39, 39, 39, .04); }
+.card.dark { background: var(--navy-dark); border-color: var(--navy-dark); }
+.bottomnav a.on { color: var(--navy); }
+.bottomnav a.on::before { background: var(--navy); }
+@media (min-width: 960px) {
+  .side a.on { background: var(--navy) !important; color: var(--white) !important; }
+}
+
+/* photo header (from ahooga.bike); a navy gradient shows when the photo can't load */
+.hero { position: relative; margin: -14px -14px 14px; min-height: 180px; display: flex; align-items: flex-end; padding: 18px;
+  color: var(--white); background: linear-gradient(180deg, rgba(0, 33, 89, .15) 0%, rgba(0, 20, 55, .75) 100%), var(--photo) center 40% / cover no-repeat, var(--navy-dark); }
+.hero h1 { margin: 0; font-size: 32px; color: var(--white); }
+.hero-sub { font-size: 14px; opacity: .85; margin-bottom: 2px; }
+@media (min-width: 960px) { .hero { margin: 0 0 18px; border-radius: var(--radius); min-height: 220px; padding: 26px; } .hero h1 { font-size: 40px; } }
+
+/* link screen and preview picker: full photo */
+.picker.photo { min-height: 100vh; color: var(--white); max-width: none; margin: 0; padding: 40px 24px;
+  background: linear-gradient(180deg, rgba(0, 20, 55, .55), rgba(0, 20, 55, .85)), var(--photo) center / cover no-repeat, var(--navy-dark); }
+.picker.photo > * { max-width: 520px; margin-left: auto; margin-right: auto; }
+.picker.photo .muted, .picker.photo p { color: rgba(255, 255, 255, .85); }
+.picker.photo .brand .logo { height: 26px; color: var(--white); }
+.picker.photo .people button { background: rgba(255, 255, 255, .95); color: var(--black); border-color: transparent; }
+
+/* product photos from Odoo (only when Odoo has one) */
+.thumb { width: 36px; height: 36px; border-radius: 8px; object-fit: contain; background: var(--white); border: 1px solid var(--grey-2); flex: none; }
+.brand .logo { height: 20px; }
+.switch input:checked + .track { background: var(--navy); }
+.switch input:checked + .track::after { background: var(--white); }

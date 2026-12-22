@@ -145,7 +145,7 @@ npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_res
 | Table | What it holds |
 |---|---|
 | `items` | The checklist. Kit (packed / missing / broken / N/A) or consumable (quantity). Category, contact, per-language flag, unit, box size, minimum per fair (default + per-van override), weight, note. |
-| `locations` | Holders (Brainlog, Daniel, Cara, Julia, Mark), vans (home holder, payload, bikes), Tanneurs office (stock holder, also where material is returned). |
+| `locations` | Holders (BrainLog, Daniel, Cara, Mark, Tanneurs office), vans (home holder, payload, bikes), Tanneurs office (stock holder, also where material is returned). |
 | `stock` | Quantity per location + item + language. Vans are locations, so van contents live here too. |
 | `van_kit` | Kit status per van. |
 | `fairs` | Name, dates, country, languages, van, status. Seeded from the 2027 fairs sheet (only name, dates, country and van are kept). |

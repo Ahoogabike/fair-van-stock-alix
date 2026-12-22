@@ -1,6 +1,6 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
 import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct, orderedInfo, fairFactor, qtyAt, niceDate } from '../public/logic.js';
-import { odooReady, odooTarget, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
+import { odoo, odooReady, odooTarget, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
 import { syncFairs } from './fairsync.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -81,6 +81,22 @@ async function route2(req, env, ctx, url, p, m, body, db) {
 async function route3(req, env, ctx, url, p, m, body, db) {
 
   if (p === '/api/ping') return json({ ok: true });
+  // Product photo from Odoo (image_128), cached for a day; 404 when Odoo has none
+  let im;
+  if ((im = p.match(/^\/api\/odoo\/image\/(\d+)$/)) && m === 'GET') {
+    const key = new Request(`https://fairvans.cache/odoo-image/v2/${im[1]}`);
+    const cache = caches.default;
+    const hit = await cache.match(key);
+    if (hit?.ok) return hit;
+    if (!odooReady(env)) return new Response('', { status: 404 });
+    const [r] = await odoo(env, 'product.product', 'read', [[Number(im[1])]], { fields: ['image_128'] }).catch((e) => { console.error('odoo image', e.message); return []; });
+    if (!r?.image_128) return new Response('', { status: 404, headers: { 'cache-control': 'private, max-age=3600' } });
+    const bytes = Uint8Array.from(atob(r.image_128), (c) => c.charCodeAt(0));
+    const type = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0x3c ? 'image/svg+xml' : bytes[0] === 0x52 ? 'image/webp' : 'image/jpeg';
+    const res = new Response(bytes, { headers: { 'content-type': type, 'cache-control': 'private, max-age=86400' } });
+    ctx.waitUntil(cache.put(key, res.clone()));
+    return res;
+  }
   if (p === '/api/state' && m === 'GET') {
     const st = await loadState(db, env);
     const who = await db.prepare('SELECT * FROM people WHERE id = ?').bind(url.__who).first();

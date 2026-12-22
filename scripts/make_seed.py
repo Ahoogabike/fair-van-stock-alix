@@ -38,7 +38,6 @@ locations = [
                              "city": "Houdeng-Goegnies", "country": "BE"})),
     dict(id="daniel", name="Daniel's garage", kind="holder", country="DE", sort=2),
     dict(id="cara", name="Cara's garage", kind="holder", country="BE", sort=3),
-    dict(id="julia", name="Julia (buffer)", kind="holder", country="BE", sort=4),
     dict(id="mark", name="Mark (UK)", kind="holder", country="UK", sort=5),
     dict(id="brussels", name="Tanneurs office", kind="holder", country="BE", sort=6),  # id kept from the old Brussels office
     dict(id="big-de", name="Big Van DE", kind="van", country="DE", home_holder_id="daniel", payload_kg=950, bikes=0, sort=10, odoo_location_id=217),  # Not for Sale/MAN TGE Van (2-KFE-920)
@@ -52,7 +51,7 @@ people = [
     dict(id="harold", name="Harold", role="rep", location_id=None, van_id="small-be", notify=0, sort=3),
     dict(id="stuart", name="Stuart", role="rep", location_id=None, van_id=None, notify=0, sort=3.5),
     dict(id="mark", name="Mark", role="rep", location_id="mark", van_id="uk", notify=0, sort=4),
-    dict(id="julia", name="Julia", role="ops", location_id="julia", van_id=None, notify=1, sort=5),
+    dict(id="julia", name="Julia", role="ops", location_id=None, van_id=None, notify=1, sort=5),
     dict(id="alix", name="Alix", role="admin", location_id=None, van_id=None, notify=1, sort=6),
 ]
 

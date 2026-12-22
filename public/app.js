@@ -235,6 +235,11 @@ function h(tag, props, ...kids) {
   }
   return e;
 }
+const LOGO_PATHS = '<path d="M83.801 26.4094H84.0328C81.7726 26.4094 79.8602 24.5479 79.8602 22.2211C79.8602 19.9525 81.7147 18.0328 84.0328 18.0328H83.801C86.0612 18.0328 87.9737 19.8943 87.9737 22.2211C87.9157 24.5479 86.0612 26.4094 83.801 26.4094ZM83.9169 14.4263C79.6283 14.4263 76.1511 17.9165 76.1511 22.2211C76.1511 26.5257 79.6283 30.0159 83.9169 30.0159C88.2055 30.0159 91.6827 26.5257 91.6827 22.2211C91.6827 17.9165 88.2055 14.4263 83.9169 14.4263Z"/><path d="M60.2717 26.4094H60.5035C58.2433 26.4094 56.3309 24.5479 56.3309 22.2211C56.3309 19.9525 58.1854 18.0328 60.5035 18.0328H60.2717C62.5319 18.0328 64.4444 19.8943 64.4444 22.2211C64.3864 24.5479 62.5319 26.4094 60.2717 26.4094ZM60.3876 14.4263C56.099 14.4263 52.6218 17.9165 52.6218 22.2211C52.6218 26.5257 56.099 30.0159 60.3876 30.0159C64.6762 30.0159 68.1534 26.5257 68.1534 22.2211C68.1534 17.9165 64.6762 14.4263 60.3876 14.4263Z"/><path d="M6.72262 23.4427H12.9816L10.6055 18.091H9.15667L6.72262 23.4427ZM12.8657 14.4263L19.8201 30.0741H15.8793L14.2566 26.4094H5.38969L3.76699 30.0741H0L6.89648 14.4263H12.8657Z"/><path d="M131.903 23.4427H138.162L135.785 18.091H134.337L131.903 23.4427ZM138.046 14.4263L145 30.0741H141.059L139.437 26.4094H130.57L128.947 30.0741H125.18L132.076 14.4263H138.046Z"/><path d="M31.7585 14.4263V20.7087H40.6254V14.4263H44.5662V30.0741H40.6254V23.4427H31.7585V30.0741H27.8176V14.4263H31.7585Z"/><path d="M112.836 23.4428C113.183 23.9082 113.241 24.4899 112.952 24.9552C112.372 25.886 110.981 26.3513 108.779 26.3513H107.91H107.562C105.244 26.3513 103.389 24.4899 103.389 22.1631C103.389 19.8362 105.244 17.9748 107.562 17.9748H109.416C111.155 17.9748 112.662 19.08 113.299 20.5925H117.182C116.487 16.9859 113.357 14.3101 109.532 14.3101H107.62C103.389 14.3101 99.7961 17.6258 99.6802 21.814C99.5064 26.235 103.042 29.8997 107.446 29.8997H107.794H108.141C110.228 29.8997 112.024 29.2598 113.241 28.0383H113.995V29.7252H117.182V23.3265H112.836V23.4428Z"/><path d="M80.3237 8.26019L72.1523 0L63.9229 8.26019L66.7046 11.0524L72.1523 5.58435L77.542 11.0524L80.3237 8.26019Z"/>';
+const logo = (cls = 'logo') => { const t = document.createElement('template'); t.innerHTML = `<svg class="${cls}" viewBox="0 0 145 31" fill="currentColor" role="img" aria-label="Ahooga">${LOGO_PATHS}</svg>`; return t.content.firstChild; };
+// Photos from ahooga.bike (lifestyle only, no product shots)
+const PHOTO = (f, w = 1200) => `https://ahooga.bike/cdn/shop/files/${f}?width=${w}`;
+const PHOTOS = { ride: 'Copy_of_000044.jpg', trip: 'ZegerDoxAhooga-21.png', frame: 'Ahooga_final_4K02580178.mp4.14_20_07_46.Still002_2.png', city: '19122025-DSCF8213_Large_3db6ac0f-4dff-42ac-b079-289e81d3debf.jpg' };
 const ICONS = {
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
   help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/>',
@@ -355,7 +360,7 @@ function syncBanner() {
 
 function renderError(msg) {
   document.getElementById('app').replaceChildren(h('div', { class: 'picker' },
-    h('div', { class: 'brand' }, h('span', { class: 'dot' }), 'AHOOGA'),
+    h('div', { class: 'brand' }, logo()),
     h('h1', null, 'Could not load data'), h('p', { class: 'muted' }, msg),
     h('button', { class: 'btn primary', onclick: () => refresh(false) }, 'Try again')));
 }
@@ -372,7 +377,7 @@ function myAlerts() {
 function topbar() {
   const n = unread();
   return h('header', { class: 'topbar' },
-    h('a', { class: 'brand', href: '#/' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')),
+    h('a', { class: 'brand', href: '#/', 'aria-label': 'Ahooga Fair vans, home' }, logo(), h('small', null, 'Fair vans')),
     h('div', { class: 'spacer' }),
     h('button', { class: 'chip-btn bell', 'aria-label': 'How to use the app', title: 'How to', onclick: helpSheet }, icon('help')),
     h('a', { class: 'chip-btn bell', href: '#/inbox', 'aria-label': `Inbox, ${n} unread` }, icon('mail'), n ? h('span', { class: 'badge' }, n) : null),
@@ -432,10 +437,10 @@ function bottomNav(page) {
 
 // ============================================================ login: name, then personal PIN
 const ROLE_LABEL = { rep: 'Van responsible', ops: 'Sales ops', admin: 'Admin' };
-function brandBlock() { return h('div', { class: 'brand' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')); }
+function brandBlock() { return h('div', { class: 'brand' }, logo(), h('small', null, 'Fair vans')); }
 
 function noLinkView() {
-  return h('div', { class: 'picker' }, brandBlock(),
+  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(PHOTOS.ride, 1600)}")` }, brandBlock(),
     h('h1', null, 'Open your personal link'),
     h('p', { class: 'muted' }, 'This app opens from the link Alix sent you. Tap it on this phone and you stay logged in.'),
     h('p', { class: 'muted' }, 'Lost it, or it stopped working? Ask Alix for a new one.'));
@@ -444,7 +449,7 @@ function noLinkView() {
 // Preview only: open the app as any person, to compare what each role sees
 function pickerView() {
   if (!PEOPLE) return h('div', { class: 'picker' }, brandBlock(), h('h1', null, 'Loading…'));
-  return h('div', { class: 'picker' }, brandBlock(),
+  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(PHOTOS.ride, 1600)}")` }, brandBlock(),
     h('h1', null, 'Open as…'),
     h('p', { class: 'muted' }, 'Preview: in the real app each person opens their own link and lands straight in their view.'),
     h('div', { class: 'people' }, PEOPLE.map((p) => h('button', { onclick: async () => {
@@ -461,7 +466,7 @@ function homeView() {
   const ownVans = vans.filter((v) => isMine(v.id)), otherVans = vans.filter((v) => !isMine(v.id));
   const coming = incoming();
   return h('div', null,
-    h('h1', null, `Hi ${p.name}`),
+    hero(`Hi ${p.name}`, ownVans.length ? `${ownVans.map((v) => v.name).join(' & ')}` : 'Fair vans', PHOTOS.ride),
     installHint(),
     closureBanner(),
     myRestocks().map(restockCard),
@@ -640,7 +645,7 @@ function kitRow(van, it) {
   };
   return h('div', { class: 'li col' },
     h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, m.min > 1 ? h('span', { class: 'muted' }, ` ×${m.min}`) : null),
+      thumb(it), h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, m.min > 1 ? h('span', { class: 'muted' }, ` ×${m.min}`) : null),
         it.note || k.note ? h('div', { class: 'sub' }, [k.note, it.note].filter(Boolean).join(' · ')) : null),
       k.status === 'not_packed' ? h('span', { class: 'pill info' }, 'Not packed') : null,
       k.status === 'ordered' && k.updated_by ? h('span', { class: 'small muted' }, `by ${k.updated_by}`) : null),
@@ -666,7 +671,7 @@ function consRows(van, it, fair) {
     if (ui.todoOnly && cls !== 'low') return null;
     const o = orderedInfo(S, van.id, it.id, lang);
     return h('div', { class: 'li tap', onclick: () => consSheet(van.id, it, lang) },
-      h('div', { class: 'grow' },
+      thumb(it), h('div', { class: 'grow' },
         h('div', { class: 'name' }, it.name, ' ', lang ? h('span', { class: 'pill lang' }, lang) : null, o ? [' ', h('span', { class: 'pill amber', title: orderedText(o) }, ORDERED_HOW[o.how])] : null),
         h('div', { class: 'sub' }, [!m.needed ? 'Not needed in this van' : m.min === null ? 'No minimum set' : `Min ${fmtQ(it, m.min)} per fair`, it.note].filter(Boolean).join(' · '))),
       h('div', { class: `qty ${cls}` }, fmtQ(it, have)));
@@ -715,7 +720,7 @@ function defaultsFor(type) {
   const p = person();
   const holder = p.location_id || (p.van_id && S.loc[p.van_id]?.home_holder_id) || null;
   const van = myVan() || S.vans.find((v) => v.home_holder_id === holder)?.id || S.vans[0].id;
-  if (type === 'received') return { type, to: holder || 'julia', from: (holder || 'julia') === 'brainlog' ? '' : 'brainlog' };
+  if (type === 'received') return { type, to: holder || S.loc[van]?.home_holder_id || 'brainlog', from: (holder || S.loc[van]?.home_holder_id) ? 'brainlog' : '' };
   if (type === 'loaded') return { type, from: holder || S.loc[van].home_holder_id || 'brainlog', to: van, fairId: nextFair(S, van)?.id || '' };
   if (type === 'returned') return { type, from: holder || van, to: 'brainlog' };
   const f = nextFair(S, van);
@@ -809,7 +814,7 @@ function logStep3() {
       h('label', { class: 'f' }, 'Into the van'), langChips(L.inLang, (l) => rerender({ inLang: l })), avail(L.holderId, L.inLang), h('div', { style: 'margin-top:8px' }, stepper(inQty, it)),
     ];
   } else {
-    const fromOpts = L.type === 'received' ? [['brainlog', 'BrainLog'], ['julia', 'Julia (buffer)'], ['', 'Supplier / other']]
+    const fromOpts = L.type === 'received' ? [['brainlog', 'BrainLog'], ['', 'Supplier / other']]
       : L.type === 'loaded' ? holders : [...holders, ...vans];
     const toOpts = L.type === 'received' ? holders : L.type === 'loaded' ? vans : [['brainlog', 'BrainLog'], ['brussels', 'Tanneurs office']];
     const fairs = L.type === 'loaded' ? upcomingFairs(S, L.to).slice(0, 6) : [];
@@ -1115,7 +1120,7 @@ function packingView() {
           h('button', { class: 'btn sm ghost', style: 'min-height:28px;text-transform:none;letter-spacing:0', onclick: () => { ui.adminCat = c.id; itemSheet(null); } }, '+ Add')))),
           g.map((it) => h('tr', null,
             h('td', { class: 'click', onclick: () => itemSheet(it), title: 'Edit everything about this item' },
-              h('div', { class: 'name namecell' }, it.name, it.by_language ? h('span', { class: 'pill' }, 'per language') : null, editItemBtn(it)),
+              h('div', { class: 'name namecell' }, thumb(it), it.name, it.by_language ? h('span', { class: 'pill' }, 'per language') : null, editItemBtn(it)),
               it.note ? h('div', { class: 'small muted', style: 'white-space:normal;max-width:340px' }, it.note) : null),
             h('td', null, it.tracked ? `${typeOf(it).name}${it.type !== 'kit' && it.unit !== 'pcs' ? ' · ' + it.unit : ''}` : 'Not tracked'),
             it.tracked ? defCell(it) : h('td'),
@@ -1198,7 +1203,7 @@ function stockView() {
     for (const it of g) {
       for (const lang of it.by_language ? LANGS : ['']) {
         rows.push(h('tr', null,
-          h('td', null, h('span', { class: 'namecell' }, it.name, lang ? h('span', { class: 'pill lang' }, lang) : null, typeOf(it).id !== 'consumable' ? h('span', { class: 'pill info' }, typeOf(it).name.toLowerCase()) : null, editItemBtn(it))),
+          h('td', null, h('span', { class: 'namecell' }, thumb(it), it.name, lang ? h('span', { class: 'pill lang' }, lang) : null, typeOf(it).id !== 'consumable' ? h('span', { class: 'pill info' }, typeOf(it).name.toLowerCase()) : null, editItemBtn(it))),
           cols.map((c) => (it.type === 'kit' && c.kind === 'van' ? kitCell(c, it) : stockCell(c, it, lang)))));
       }
     }
@@ -1474,7 +1479,7 @@ function adminItems() {
     CATEGORIES.filter((c) => ui.adminCat === 'all' || c.id === ui.adminCat).map((c) => {
       const g = items.filter((i) => i.category === c.id);
       return g.length ? [h('h2', null, c.name), h('div', { class: 'list' }, g.map((it) => h('div', { class: 'li tap', onclick: () => itemSheet(it) },
-        h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, it.auto_order ? h('span', { class: 'pill y', style: 'margin-left:6px' }, 'Odoo restock') : null, it.archived ? h('span', { class: 'pill info', style: 'margin-left:6px' }, 'Removed') : null),
+        thumb(it), h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, it.auto_order ? h('span', { class: 'pill y', style: 'margin-left:6px' }, 'Odoo restock') : null, it.archived ? h('span', { class: 'pill info', style: 'margin-left:6px' }, 'Removed') : null),
           h('div', { class: 'sub' }, [typeOf(it).name, it.by_language ? 'per language' : null, it.tracked ? minText(it) : 'not tracked', `${it.weight_kg || 0} kg/${it.unit === 'box' ? 'box' : 'pc'}`, `→ ${it.contact}`].filter(Boolean).join(' · '))),
         editItemBtn(it))))] : null;
     }));
@@ -2146,7 +2151,7 @@ function autoOrderCard() {
     h('h3', { style: 'margin-top:0' }, 'Auto-order from BrainLog'),
     h('p', { class: 'small muted' }, 'Switched on: when a van runs short before a fair (consumables) or kit is marked missing or broken, the app prepares a transfer “Send to fair van” from BrainLog. The van responsible or you confirm the delivery address, then it goes to BrainLog as To Do.'),
     h('div', { class: 'list' }, items.map((it) => h('div', { class: 'li' },
-      h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name), h('div', { class: 'sub' }, it.type === 'kit' ? 'Kit: ordered when missing or broken' : 'Consumable: ordered below minimum')),
+      thumb(it), h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name), h('div', { class: 'sub' }, it.type === 'kit' ? 'Kit: ordered when missing or broken' : 'Consumable: ordered below minimum')),
       autoOrderSwitch(it)))),
     unlinked.length ? h('details', { class: 'cat', style: 'margin-top:10px' }, h('summary', null, `${unlinked.length} items without an Odoo product`),
       h('p', { class: 'small muted' }, `${unlinked.map((i) => i.name).join(', ')}. Link one in the Packing list (tap the item) to make it orderable.`)) : null);
@@ -2303,3 +2308,24 @@ setInterval(() => {
   if (QUEUE.length) flushQueue();
   if (document.visibilityState === 'visible' && !sheetOpen && !typing && !['log', 'report'].includes(r)) refresh();
 }, 60000);
+
+// Photo header from ahooga.bike with a title on top (decorative: the page works without it, e.g. offline)
+function hero(title, sub, photo) {
+  return h('div', { class: 'hero', style: `--photo:url("${PHOTO(photo, 1400)}")` },
+    h('div', null, sub ? h('div', { class: 'hero-sub' }, sub) : null, h('h1', null, title)));
+}
+
+// ============================================================ product photos (only from Odoo, only when it has one)
+const THUMBS = {};   // productId -> object URL | 'none' | Promise
+function productId(it) { const v = Object.values(it?.odoo_products || {}).find((x) => Number(x) > 0); return v ? Number(v) : null; }
+function thumb(it) {
+  const id = productId(it);
+  if (!id || !S?.config?.odooConnected || window.__PREVIEW__ || THUMBS[id] === 'none') return null;
+  const img = h('img', { class: 'thumb', alt: '', loading: 'lazy' });
+  const show = (u) => { if (u && u !== 'none') img.src = u; else img.remove(); };
+  if (typeof THUMBS[id] === 'string') { show(THUMBS[id]); return img; }
+  THUMBS[id] ||= fetch(`/api/odoo/image/${id}`, { headers: authHeader() })
+    .then((r) => (r.ok ? r.blob() : null)).then((b) => (THUMBS[id] = b ? URL.createObjectURL(b) : 'none')).catch(() => (THUMBS[id] = 'none'));
+  THUMBS[id].then?.(show);
+  return img;
+}

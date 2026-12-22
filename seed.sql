@@ -2,7 +2,6 @@
 INSERT INTO locations (id, name, kind, country, sort, address) VALUES ('brainlog', 'BrainLog', 'holder', 'BE', 1, '{"name": "Brain E-Log", "street": "1A Boulevard de la Technicit\u00e9", "zip": "7110", "city": "Houdeng-Goegnies", "country": "BE"}');
 INSERT INTO locations (id, name, kind, country, sort) VALUES ('daniel', 'Daniel''s garage', 'holder', 'DE', 2);
 INSERT INTO locations (id, name, kind, country, sort) VALUES ('cara', 'Cara''s garage', 'holder', 'BE', 3);
-INSERT INTO locations (id, name, kind, country, sort) VALUES ('julia', 'Julia (buffer)', 'holder', 'BE', 4);
 INSERT INTO locations (id, name, kind, country, sort) VALUES ('mark', 'Mark (UK)', 'holder', 'UK', 5);
 INSERT INTO locations (id, name, kind, country, sort) VALUES ('brussels', 'Tanneurs office', 'holder', 'BE', 6);
 INSERT INTO locations (id, name, kind, country, home_holder_id, payload_kg, bikes, sort, odoo_location_id) VALUES ('big-de', 'Big Van DE', 'van', 'DE', 'daniel', 950, 0, 10, 217);
@@ -13,7 +12,7 @@ INSERT INTO people (id, name, role, location_id, van_id, notify, sort) VALUES ('
 INSERT INTO people (id, name, role, location_id, van_id, notify, sort) VALUES ('harold', 'Harold', 'rep', NULL, 'small-be', 0, 3);
 INSERT INTO people (id, name, role, location_id, van_id, notify, sort) VALUES ('stuart', 'Stuart', 'rep', NULL, NULL, 0, 3.5);
 INSERT INTO people (id, name, role, location_id, van_id, notify, sort) VALUES ('mark', 'Mark', 'rep', 'mark', 'uk', 0, 4);
-INSERT INTO people (id, name, role, location_id, van_id, notify, sort) VALUES ('julia', 'Julia', 'ops', 'julia', NULL, 1, 5);
+INSERT INTO people (id, name, role, location_id, van_id, notify, sort) VALUES ('julia', 'Julia', 'ops', NULL, NULL, 1, 5);
 INSERT INTO people (id, name, role, location_id, van_id, notify, sort) VALUES ('alix', 'Alix', 'admin', NULL, NULL, 1, 6);
 INSERT INTO items (id, name, category, type, contact, by_language, unit, box_size, min_default, min_overrides, usage_per_fair, weight_kg, tracked, note, auto_order, odoo_products, odoo_factor, odoo_pack, odoo_unit, sort) VALUES ('display-bikes', 'Display bikes', 'bikes', 'kit', 'Supply', 0, 'pcs', NULL, 1, '{}', NULL, 0, 1, 'Bike weight is counted per bike in van settings', 0, '{}', 1, 1, NULL, 1);
 INSERT INTO items (id, name, category, type, contact, by_language, unit, box_size, min_default, min_overrides, usage_per_fair, weight_kg, tracked, note, auto_order, odoo_products, odoo_factor, odoo_pack, odoo_unit, sort) VALUES ('test-bikes', 'Test bikes', 'bikes', 'kit', 'Supply', 0, 'pcs', NULL, 1, '{}', NULL, 0, 1, 'Bike weight is counted per bike in van settings', 0, '{}', 1, 1, NULL, 2);

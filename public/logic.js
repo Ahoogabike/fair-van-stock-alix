@@ -222,7 +222,7 @@ export function denyReason(person, action, body = {}) {
   if (action === 'arrive') return ownLoc(body.toId) ? null : 'This shipment is not for you';
   if (action === 'movement') {
     if (body.type === 'swap') return ownVan(body.vanId) ? null : 'You can only swap in your own van';
-    const okFrom = !body.from || ownLoc(body.from) || (body.type === 'received' && ['brainlog', 'julia'].includes(body.from));
+    const okFrom = !body.from || ownLoc(body.from) || (body.type === 'received' && body.from === 'brainlog');
     const okTo = ownLoc(body.to) || (body.type === 'returned' && ['brainlog', 'brussels'].includes(body.to));
     return okFrom && okTo ? null : 'You can only log movements for your own van or garage';
   }
