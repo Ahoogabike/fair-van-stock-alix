@@ -854,7 +854,7 @@ function reportLines(vanId, fair) {
   for (const it of activeItems(S)) {
     if (it.type !== 'consumable' || !it.tracked) continue;
     const m = minFor(it, vanId);
-    if (!m.needed || !m.min) continue;
+    if (!m.needed) continue;   // every consumable on this van's packing list, also new ones without a minimum yet
     let langs = it.by_language ? [...new Set([...(fair?.languages || []), ...LANGS.filter((l) => qtyAt(S, vanId, it.id, l) > 0)])] : [''];
     for (const lang of langs) out.push({ it, lang, min: m.min, key: `${it.id}|${lang}` });
   }
@@ -902,7 +902,7 @@ function reportView() {
       return h('div', { class: 'li col' },
         h('div', { class: 'row' },
           h('div', { class: 'grow' }, h('div', { class: 'name' }, l.it.name, ' ', l.lang ? h('span', { class: 'pill lang' }, l.lang) : null),
-            h('div', { class: 'sub' }, `Min ${fmtQ(l.it, l.min)}`, ' · ', h('button', { class: 'linkbtn', onclick: () => setLine(l.key, { showNum: !v.showNum }) }, 'enter count'))),
+            h('div', { class: 'sub' }, l.min ? `Min ${fmtQ(l.it, l.min)}` : 'Any left?', ' · ', h('button', { class: 'linkbtn', onclick: () => setLine(l.key, { showNum: !v.showNum }) }, 'enter count'))),
           h('div', { class: 'seg yn', style: 'flex:none;width:150px' },
             h('button', { class: `yes ${v.ok === true ? 'on' : ''}`, onclick: () => setLine(l.key, { ok: v.ok === true ? undefined : true }) }, 'Yes'),
             h('button', { class: `no ${v.ok === false ? 'on' : ''}`, onclick: () => setLine(l.key, { ok: v.ok === false ? undefined : false }) }, 'No'))),
@@ -1186,7 +1186,7 @@ function lowStockView() {
 // ============================================================ stock per holder
 function stockView() {
   const cols = [...S.holders, ...S.vans];
-  const items = activeItems(S).filter((i) => i.type === 'consumable' && i.tracked && (ui.stockCat === 'all' || i.category === ui.stockCat));
+  const items = stockItems().filter((i) => ui.stockCat === 'all' || i.category === ui.stockCat);
   const checkAge = (h_) => (h_.last_checked ? `${daysBetween(h_.last_checked.slice(0, 10), todayISO())}d ago` : 'never');
   const rows = [];
   for (const cat of CATEGORIES) {
@@ -1196,13 +1196,8 @@ function stockView() {
     for (const it of g) {
       for (const lang of it.by_language ? LANGS : ['']) {
         rows.push(h('tr', null,
-          h('td', null, it.name, lang ? [' ', h('span', { class: 'pill lang' }, lang)] : null),
-          cols.map((c) => {
-            const n = qtyAt(S, c.id, it.id, lang);
-            const m = c.kind === 'van' ? minFor(it, c.id) : null;
-            const low = m && m.min && n < m.min && (!lang || (nextFair(S, c.id)?.languages || []).includes(lang));
-            return h('td', { class: `num click ${c.kind === 'van' ? 'van' : ''}`, style: low ? 'color:var(--red)' : n ? '' : 'color:var(--grey-3)', onclick: () => consSheet(c.id, it, lang), title: `${c.name}: ${it.name} ${lang}` }, n ? fmtQ(it, n) : '·');
-          })));
+          h('td', null, it.name, lang ? [' ', h('span', { class: 'pill lang' }, lang)] : null, it.type === 'kit' ? [' ', h('span', { class: 'pill info' }, 'kit')] : null),
+          cols.map((c) => (it.type === 'kit' && c.kind === 'van' ? kitCell(c, it) : stockCell(c, it, lang)))));
       }
     }
   }
@@ -1213,13 +1208,41 @@ function stockView() {
       h('thead', null, h('tr', null, h('th', null, 'Item'), cols.map((c) => h('th', { class: c.kind === 'van' ? 'van' : '' },
         c.name, h('br'), c.kind === 'holder' ? h('button', { class: 'btn sm', style: 'margin-top:4px;min-height:30px', onclick: () => stockCheckSheet(c.id) }, `Check · ${checkAge(c)}`) : h('span', { class: 'muted', style: 'text-transform:none' }, 'van'))))),
       h('tbody', null, rows))),
-    h('p', { class: 'small muted' }, 'Tap a number to correct it. Red = below the van minimum for its next fair.'));
+    h('p', { class: 'small muted' }, 'The full packing list for every location. Vans show what is there / the minimum for the next fair (red = short). Kit in vans shows its checklist status: tap to open the van. Tap a number to correct it.'));
+}
+
+// Everything on the packing list that is counted: consumables and kit
+function stockItems() { return activeItems(S).filter((i) => i.tracked || i.type === 'kit'); }
+
+function stockCell(c, it, lang) {
+  const n = qtyAt(S, c.id, it.id, lang);
+  const m = c.kind === 'van' ? minFor(it, c.id) : null;
+  const fair = c.kind === 'van' ? nextFair(S, c.id) : null;
+  const inFair = !lang || (fair?.languages || []).includes(lang);
+  const min = m && m.needed && m.min && inFair ? Math.ceil(m.min * fairFactor(fair)) : null;
+  const low = min && n < min;
+  const notNeeded = c.kind === 'van' && m && !m.needed;
+  const o = c.kind === 'van' && low ? orderedInfo(S, c.id, it.id, lang) : null;
+  return h('td', { class: `num click ${c.kind === 'van' ? 'van' : ''}`, style: low && !o ? 'color:var(--red)' : n || min ? '' : 'color:var(--grey-3)',
+    onclick: () => consSheet(c.id, it, lang), title: `${c.name}: ${it.name} ${lang}${o ? ' · ' + orderedText(o) : ''}` },
+    notNeeded && !n ? '–' : n ? fmtQ(it, n) : min ? '0' : '·', min ? h('span', { class: 'muted', style: 'font-weight:400' }, ` / ${fmtQ(it, min)}`) : null,
+    o ? h('div', { class: 'small', style: 'color:var(--amber);font-weight:700' }, 'ordered') : null);
+}
+
+const KIT_SHORT = { packed: ['✓', 'var(--green)'], ordered: ['Ordered', 'var(--amber)'], missing: ['Missing', 'var(--red)'], broken: ['Broken', 'var(--red)'], not_needed: ['–', 'var(--grey-3)'], not_packed: ['Not packed', 'var(--grey-4)'] };
+function kitCell(van, it) {
+  const m = minFor(it, van.id);
+  const k = kitStatus(S, van.id, it.id);
+  if (!m.needed && k.status !== 'packed') return h('td', { class: 'num van', style: 'color:var(--grey-3)' }, '–');
+  const [label, color] = KIT_SHORT[k.status] || KIT_SHORT.not_packed;
+  return h('td', { class: 'num click van', style: `color:${color};font-weight:700`, onclick: () => go(`#/van/${van.id}`), title: `${van.name}: ${it.name}` },
+    label, m.min > 1 ? h('span', { class: 'muted', style: 'font-weight:400' }, ` ×${m.min}`) : null);
 }
 
 function stockCheckSheet(holderId) {
   const hold = S.loc[holderId];
   const inputs = [];
-  const list = h('div', { class: 'list' }, activeItems(S).filter((i) => i.type === 'consumable' && i.tracked).flatMap((it) =>
+  const list = h('div', { class: 'list' }, stockItems().flatMap((it) =>
     (it.by_language ? LANGS : ['']).map((lang) => {
       const cur = qtyAt(S, holderId, it.id, lang);
       const inp = h('input', { class: 'in', type: 'number', inputmode: 'decimal', min: 0, value: cur, style: 'width:110px;text-align:right', 'aria-label': `${it.name} ${lang}` });
@@ -1884,7 +1907,7 @@ function garageView() {
   const g = S.loc[p.location_id];
   if (!g) return h('div', { class: 'empty' }, 'No garage is linked to you. Ask Alix.');
   const coming = incoming().filter((x) => x.to_id === g.id);
-  const items = activeItems(S).filter((i) => i.type === 'consumable' && i.tracked);
+  const items = stockItems();
   const rows = items.flatMap((it) => (it.by_language ? LANGS : ['']).map((lang) => ({ it, lang, n: qtyAt(S, g.id, it.id, lang) }))).filter((r) => r.n > 0 || !r.lang);
   return h('div', null,
     h('h1', null, g.name),
