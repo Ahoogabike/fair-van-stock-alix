@@ -1,7 +1,7 @@
 import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
-  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, orderedInfo, ITEM_TYPES, typeOf, niceDate, niceRange, captainOf, closures, fairFactor,
+  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, orderedInfo, ITEM_TYPES, typeOf, niceDate, niceRange, captainOf, closures, fairFactor, scopeState, visibleVanIds,
 } from './logic.js?v=__BUILD__';
 
 // ============================================================ state
@@ -144,8 +144,30 @@ function applyLocal({ path, body: b }) {
   }
 }
 
+// "View as": Julia and Alix can see the app exactly as a team member sees it, to help them.
+// The view is built on this phone from the full data; anything saved still goes in under their own name.
+let VIEWAS = (() => { try { return localStorage.getItem('fv_viewas') || ''; } catch { return ''; } })();
+let REAL = null;   // the person who is actually logged in
+let RAW = null;    // last full state from the server
+const canViewAs = () => ['ops', 'admin'].includes(REAL?.role);
+function viewAs(id) {
+  VIEWAS = id || '';
+  try { VIEWAS ? localStorage.setItem('fv_viewas', VIEWAS) : localStorage.removeItem('fv_viewas'); } catch { /* ignore */ }
+  if (RAW) loadState(RAW);
+  location.hash = '#/home';
+  render();
+  window.scrollTo(0, 0);
+}
+
 function loadState(raw) {
-  S = indexState(raw);
+  RAW = raw;
+  REAL = raw.me || null;
+  const target = VIEWAS && canViewAs() && VIEWAS !== REAL?.id ? (raw.people || []).find((p) => p.id === VIEWAS) : null;
+  if (VIEWAS && !target) { VIEWAS = ''; try { localStorage.removeItem('fv_viewas'); } catch { /* ignore */ } }
+  if (target) {
+    const scoped = target.role === 'rep' ? scopeState(raw, target) : raw;
+    S = indexState({ ...scoped, me: { id: target.id, name: target.name, role: target.role, van_id: target.van_id, location_id: target.location_id, van_ids: visibleVanIds(raw.fairs || [], target) } });
+  } else S = indexState(raw);
   me = S.me?.id || '';
   for (const q of QUEUE) if (!q.token || q.token === token) applyLocal(q);
   ALERTS = myScopeAlerts();
@@ -347,9 +369,36 @@ function render() {
     lowstock: lowStockView, packing: packingView, ontheway: onTheWayView, garage: garageView, routes: routesView };
   const view = (pages[r.page] || homeView)(r.arg);
   const wide = ['dashboard', 'stock', 'history', 'admin', 'fairs', 'lowstock', 'packing', 'routes'].includes(r.page);
-  app.replaceChildren(...[topbar(), syncBanner(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page)].filter(Boolean));
+  app.replaceChildren(...[topbar(), viewAsBanner(), syncBanner(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page)].filter(Boolean));
   window.scrollTo(0, y);
   try { localStorage.setItem('fv_drafts', JSON.stringify({ L, R })); } catch { /* ignore */ }
+}
+
+function askLogout() {
+  const n = REAL?.name || myName();
+  if (confirm(`Log out ${n}? You'll need your personal link to get back in.${QUEUE.length ? ` ${QUEUE.length} entries still sync in the background.` : ''}`)) { logout(); render(); }
+}
+
+// Julia and Alix: pick a team member to see the app through their eyes
+function userSheet() {
+  const others = (RAW?.people || []).filter((p) => p.id !== REAL?.id);
+  const roleName = { rep: 'Van responsible', ops: 'Operations', admin: 'Admin' };
+  const what = (p) => [roleName[p.role] || p.role, p.van_id ? RAW.locations.find((l) => l.id === p.van_id)?.name : null,
+    p.role === 'rep' && !p.van_id && !p.location_id ? 'occasional captain' : null].filter(Boolean).join(' · ');
+  const close = openSheet('View as',
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'See the app exactly as a team member sees it, to help them out. Anything you change while viewing is saved under your own name.'),
+    h('div', { class: 'list' }, others.map((p) => h('div', { class: `li tap ${VIEWAS === p.id ? 'on' : ''}`, onclick: () => { close(); viewAs(p.id); } },
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, what(p))),
+      VIEWAS === p.id ? h('span', { class: 'pill green' }, 'Viewing') : h('span', { class: 'muted' }, '›')))),
+    VIEWAS ? h('button', { class: 'btn block', style: 'margin-top:12px', onclick: () => { close(); viewAs(''); } }, `Back to my own view (${REAL?.name})`) : null,
+    h('button', { class: 'btn ghost block', style: 'margin-top:8px', onclick: () => { close(); askLogout(); } }, 'Log out'));
+}
+
+function viewAsBanner() {
+  if (!VIEWAS || !REAL || S?.me?.id !== VIEWAS) return null;
+  return h('div', { class: 'viewas' }, icon('user'),
+    h('span', { class: 'grow' }, h('strong', null, `Viewing as ${S.me.name}`), h('span', { class: 'hide-small' }, '. This is what they see. Anything you change is saved under your name.')),
+    h('button', { class: 'btn sm', onclick: () => viewAs('') }, 'Back to me'));
 }
 
 function syncBanner() {
@@ -384,7 +433,7 @@ function topbar() {
     h('div', { class: 'spacer' }),
     h('button', { class: 'iconbtn', 'aria-label': 'How to use the app', title: 'How to', onclick: helpSheet }, icon('help')),
     h('a', { class: 'iconbtn', href: '#/inbox', 'aria-label': `Inbox, ${n} unread` }, icon('mail'), n ? h('span', { class: 'badge' }, n) : null),
-    h('button', { class: 'userbtn', onclick: () => { if (confirm(`Log out ${myName()}? You'll need your personal link to get back in.${QUEUE.length ? ` ${QUEUE.length} entries still sync in the background.` : ''}`)) logout(); } }, icon('user'), myName()));
+    h('button', { class: 'userbtn', onclick: () => (canViewAs() ? userSheet() : askLogout()) }, icon('user'), REAL?.name || myName()));
 }
 
 const NAV = [

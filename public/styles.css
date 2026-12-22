@@ -383,3 +383,9 @@ table.t td:first-child .namecell { min-width: 210px; }
 .card.dark .vanphoto { display: block; width: calc(100% + 28px); margin: -14px -14px 12px; height: 170px; object-fit: cover; object-position: center 62%; border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--navy); }
 @media (min-width: 960px) { .card.dark .vanphoto { height: 220px; } }
 .hero { background-position: center, center 60%, center; }
+
+/* view as a team member */
+.viewas { position: sticky; top: calc(56px + env(safe-area-inset-top)); z-index: 19; display: flex; align-items: center; gap: 10px; background: var(--yellow); color: var(--black); font-size: 14px; padding: 8px 14px; }
+.viewas svg { width: 18px; height: 18px; flex: none; }
+.viewas .btn { background: var(--white); border-color: var(--white); }
+@media (max-width: 560px) { .viewas .hide-small { display: none; } }
