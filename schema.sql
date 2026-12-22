@@ -63,6 +63,7 @@ CREATE TABLE items (
   odoo_pack REAL NOT NULL DEFAULT 1,          -- round Odoo qty up to a multiple of this
   odoo_unit TEXT,                             -- label of the Odoo unit, e.g. dozens, 6-packs
   archived INTEGER NOT NULL DEFAULT 0,
+  kind TEXT,                       -- custom type id (settings item_types); type stays kit | consumable
   sort INTEGER NOT NULL DEFAULT 0
 );
 

@@ -17,6 +17,17 @@ export function applyCategories(settings) {
   CATEGORIES.splice(0, CATEGORIES.length, ...list.filter((c) => c && c.id && c.name).map((c) => ({ id: String(c.id), name: String(c.name) })));
 }
 
+// Item types: how they are named, and whether they are counted as kit (present / missing / broken) or consumable (quantity)
+export const DEFAULT_TYPES = [{ id: 'consumable', name: 'Consumable', base: 'consumable' }, { id: 'kit', name: 'Kit', base: 'kit' }];
+export const ITEM_TYPES = DEFAULT_TYPES.map((t) => ({ ...t }));
+export function applyTypes(settings) {
+  let list = null;
+  try { list = JSON.parse(settings?.item_types || 'null'); } catch { list = null; }
+  if (!Array.isArray(list) || !list.length) list = DEFAULT_TYPES;
+  ITEM_TYPES.splice(0, ITEM_TYPES.length, ...list.filter((t) => t && t.id && t.name).map((t) => ({ id: String(t.id), name: String(t.name), base: t.base === 'kit' ? 'kit' : 'consumable' })));
+}
+export const typeOf = (it) => ITEM_TYPES.find((t) => t.id === (it?.kind || it?.type)) || ITEM_TYPES.find((t) => t.id === it?.type) || { id: it?.type, name: it?.type === 'kit' ? 'Kit' : 'Consumable', base: it?.type };
+
 export const KIT_STATUS = [
   { id: 'packed', label: 'Packed' },
   { id: 'ordered', label: 'Ordered' },
@@ -253,6 +264,7 @@ export function kitStatus(state, vanId, itemId) {
 // Builds lookup indexes in place. Call after fetching state.
 export function indexState(state) {
   applyCategories(state.settings);
+  applyTypes(state.settings);
   state.stockIndex = {};
   for (const r of state.stock || []) state.stockIndex[`${r.location_id}|${r.item_id}|${r.lang || ''}`] = r;
   state.kitIndex = {};

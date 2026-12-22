@@ -9,7 +9,7 @@ const now = () => new Date().toISOString();
 
 const ITEM_COLS = ['id', 'name', 'category', 'type', 'contact', 'by_language', 'unit', 'box_size', 'min_default',
   'min_overrides', 'usage_per_fair', 'weight_kg', 'tracked', 'note', 'archived', 'sort',
-  'auto_order', 'odoo_products', 'odoo_factor', 'odoo_pack', 'odoo_unit'];
+  'auto_order', 'odoo_products', 'odoo_factor', 'odoo_pack', 'odoo_unit', 'kind'];
 const FAIR_COLS = ['id', 'name', 'start_date', 'end_date', 'city', 'country', 'languages', 'van_id', 'status', 'note', 'address', 'captain_id', 'material_factor'];
 const ADDR_COLS = ['id', 'label', 'name', 'street', 'zip', 'city', 'country', 'phone', 'note'];
 const LOC_COLS = ['id', 'name', 'kind', 'country', 'home_holder_id', 'payload_kg', 'bikes', 'last_checked', 'sort', 'address', 'odoo_location_id'];
@@ -146,6 +146,18 @@ async function route3(req, env, ctx, url, p, m, body, db) {
     const orphan = (await db.prepare('SELECT DISTINCT category FROM items WHERE archived = 0').all()).results.find((r) => !ids.has(r.category));
     if (orphan) throw new Error('A removed category still has items: move them first');
     await db.prepare("INSERT INTO settings (key, value) VALUES ('categories', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(list)).run();
+    return json({ ok: true });
+  }
+  if (p === '/api/types' && m === 'PUT') {
+    const list = (body.types || []).map((t) => ({ id: String(t.id || '').slice(0, 40), name: String(t.name || '').trim().slice(0, 60), base: t.base === 'kit' ? 'kit' : 'consumable' })).filter((t) => t.id && t.name);
+    if (!list.length) throw new Error('Keep at least one type');
+    const byId = Object.fromEntries(list.map((t) => [t.id, t]));
+    const items = (await db.prepare('SELECT id, type, kind FROM items WHERE archived = 0').all()).results;
+    if (items.some((i) => !byId[i.kind || i.type])) throw new Error('A removed type still has items: change their type first');
+    const stmts = [db.prepare("INSERT INTO settings (key, value) VALUES ('item_types', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(list))];
+    // "Counted as" changed → items of that type follow
+    for (const i of items) { const t = byId[i.kind || i.type]; if (t && t.base !== i.type) stmts.push(db.prepare('UPDATE items SET type = ? WHERE id = ?').bind(t.base, i.id)); }
+    await db.batch(stmts);
     return json({ ok: true });
   }
   if (p === '/api/ordered' && m === 'POST') {
@@ -759,7 +771,7 @@ async function authPerson(env, req) {
 function permission(who, p, m, b) {
   const map = [
     [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
-    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/categories$/, 'items'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
+    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/categories$/, 'items'], [/^\/api\/types$/, 'items'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
     [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
     [/^\/api\/shipments\/\d+\//, 'shipment_action'], [/^\/api\/shipments$/, 'shipment'], [/^\/api\/addresses/, 'addresses'],

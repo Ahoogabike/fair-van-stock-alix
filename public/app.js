@@ -1,7 +1,7 @@
 import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
-  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, orderedInfo, captainOf, closures, fairFactor,
+  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, orderedInfo, ITEM_TYPES, typeOf, captainOf, closures, fairFactor,
 } from './logic.js';
 
 // ============================================================ state
@@ -1102,7 +1102,7 @@ function packingView() {
   const items = activeItems(S);
   const noMin = items.filter((i) => i.type === 'consumable' && i.tracked && i.min_default == null && !Object.values(i.min_overrides || {}).some((v) => v > 0));
   return h('div', null,
-    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Packing list'), editCatsChip(), h('button', { class: 'btn primary sm', onclick: () => itemSheet(null) }, '+ Add item')),
+    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Packing list'), editCatsChip(), editTypesChip(), h('button', { class: 'btn primary sm', onclick: () => itemSheet(null) }, '+ Add item')),
     h('div', { class: 'card', style: 'margin-bottom:12px' },
       h('div', { class: 'small' }, h('strong', null, 'How to fill it: '), 'Default applies to every van. In a van column: a number overrides it, ', h('strong', null, '0'), ' = not needed in that van, ', h('strong', null, '✓'), ' = needed without minimum, empty = use the default. For kit the number is how many must be packed; for consumables it is the minimum per fair (per language for brochures, catalogues and magazines). Changes save as you leave the cell.'),
       noMin.length ? h('div', { class: 'warn' }, `No minimum yet, so no alerts or restocks: ${noMin.map((i) => i.name).join(', ')}`) : null),
@@ -1116,7 +1116,7 @@ function packingView() {
             h('td', { class: 'click', onclick: () => itemSheet(it), title: 'Edit everything about this item' },
               h('div', { class: 'name namecell' }, it.name, it.by_language ? h('span', { class: 'pill' }, 'per language') : null, editItemBtn(it)),
               it.note ? h('div', { class: 'small muted', style: 'white-space:normal;max-width:340px' }, it.note) : null),
-            h('td', null, it.tracked ? (it.type === 'kit' ? 'Kit' : `Consumable${it.unit !== 'pcs' ? ' · ' + it.unit : ''}`) : 'Not tracked'),
+            h('td', null, it.tracked ? `${typeOf(it).name}${it.type !== 'kit' && it.unit !== 'pcs' ? ' · ' + it.unit : ''}` : 'Not tracked'),
             it.tracked ? defCell(it) : h('td'),
             vans.map((v) => (it.tracked ? minCell(it, v.id) : h('td'))),
             h('td', null, it.contact),
@@ -1197,7 +1197,7 @@ function stockView() {
     for (const it of g) {
       for (const lang of it.by_language ? LANGS : ['']) {
         rows.push(h('tr', null,
-          h('td', null, h('span', { class: 'namecell' }, it.name, lang ? h('span', { class: 'pill lang' }, lang) : null, it.type === 'kit' ? h('span', { class: 'pill info' }, 'kit') : null, editItemBtn(it))),
+          h('td', null, h('span', { class: 'namecell' }, it.name, lang ? h('span', { class: 'pill lang' }, lang) : null, typeOf(it).id !== 'consumable' ? h('span', { class: 'pill info' }, typeOf(it).name.toLowerCase()) : null, editItemBtn(it))),
           cols.map((c) => (it.type === 'kit' && c.kind === 'van' ? kitCell(c, it) : stockCell(c, it, lang)))));
       }
     }
@@ -1464,14 +1464,14 @@ function adminItems() {
   const items = S.items.filter((i) => (ui.showArchived || !i.archived) && (ui.adminCat === 'all' || i.category === ui.adminCat));
   return h('div', null,
     h('div', { class: 'row wrap' },
-      h('div', { class: 'chips grow' }, [['all', 'All'], ...CATEGORIES.map((c) => [c.id, c.name])].map(([id, n]) => h('button', { class: ui.adminCat === id ? 'on' : '', onclick: () => { ui.adminCat = id; render(); } }, n)), editCatsChip()),
+      h('div', { class: 'chips grow' }, [['all', 'All'], ...CATEGORIES.map((c) => [c.id, c.name])].map(([id, n]) => h('button', { class: ui.adminCat === id ? 'on' : '', onclick: () => { ui.adminCat = id; render(); } }, n)), editCatsChip(), editTypesChip()),
       h('button', { class: 'btn primary sm', onclick: () => itemSheet(null) }, '+ Add item')),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ui.showArchived, onchange: (e) => { ui.showArchived = e.target.checked; render(); } }), 'Show removed items'),
     CATEGORIES.filter((c) => ui.adminCat === 'all' || c.id === ui.adminCat).map((c) => {
       const g = items.filter((i) => i.category === c.id);
       return g.length ? [h('h2', null, c.name), h('div', { class: 'list' }, g.map((it) => h('div', { class: 'li tap', onclick: () => itemSheet(it) },
         h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, it.auto_order ? h('span', { class: 'pill y', style: 'margin-left:6px' }, 'Odoo restock') : null, it.archived ? h('span', { class: 'pill info', style: 'margin-left:6px' }, 'Removed') : null),
-          h('div', { class: 'sub' }, [it.type === 'kit' ? 'Kit' : 'Consumable', it.by_language ? 'per language' : null, it.tracked ? minText(it) : 'not tracked', `${it.weight_kg || 0} kg/${it.unit === 'box' ? 'box' : 'pc'}`, `→ ${it.contact}`].filter(Boolean).join(' · '))),
+          h('div', { class: 'sub' }, [typeOf(it).name, it.by_language ? 'per language' : null, it.tracked ? minText(it) : 'not tracked', `${it.weight_kg || 0} kg/${it.unit === 'box' ? 'box' : 'pc'}`, `→ ${it.contact}`].filter(Boolean).join(' · '))),
         editItemBtn(it))))] : null;
     }));
 }
@@ -1485,7 +1485,7 @@ function itemSheet(it) {
   name.addEventListener('input', checkMerch);
   const sel = (val, opts) => h('select', { class: 'in' }, opts.map(([v, n]) => h('option', { value: v, selected: String(v) === String(val) }, n)));
   const cat = sel(d.category, CATEGORIES.map((c) => [c.id, c.name]));
-  const type = sel(d.type, [['consumable', 'Consumable (quantity)'], ['kit', 'Kit (present / missing / broken)']]);
+  const type = sel(d.kind || d.type, ITEM_TYPES.map((t) => [t.id, `${t.name} (${t.base === 'kit' ? 'present / missing / broken' : 'quantity'})`]));
   const contact = sel(d.contact, Object.entries(CONTACTS));
   const unit = sel(d.unit, [['pcs', 'Pieces'], ['box', 'Boxes'], ['pack', 'Packs'], ['roll', 'Rolls'], ['tray', 'Trays']]);
   const num = (v, ph = '') => h('input', { class: 'in', type: 'number', inputmode: 'decimal', min: 0, step: 'any', value: v ?? '', placeholder: ph });
@@ -1524,7 +1524,7 @@ function itemSheet(it) {
   const val = (inp) => (inp.value === '' ? null : Number(inp.value));
   const close = openSheet(isNew ? 'Add item' : 'Edit item',
     h('label', { class: 'f' }, 'Name (add the language tag in the name only if it is not tracked per language)'), name, warn,
-    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Category'), cat), h('div', null, h('label', { class: 'f' }, 'Type'), type)),
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Category'), cat), h('div', null, h('div', { class: 'row' }, h('label', { class: 'f grow' }, 'Type'), h('button', { class: 'linkbtn small', onclick: () => typesSheet(() => itemSheet(it ? S.item[it.id] || it : null)) }, '✎ Edit types')), type)),
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Who to contact'), contact), h('div', null, h('label', { class: 'f' }, 'Unit'), unit)),
     h('label', { class: 'check' }, byLang, 'Tracked per language (EN / DE / FR / NL)'),
     h('label', { class: 'check' }, tracked, 'Tracked in stock'),
@@ -1554,7 +1554,7 @@ function itemSheet(it) {
           else if (r.m.value === 'nomin') overrides[r.v.id] = null;
           else if (r.m.value === 'custom' && r.n.value !== '') overrides[r.v.id] = Number(r.n.value);
         }
-        const body = { id: d.id, name: name.value.trim(), category: cat.value, type: type.value, contact: contact.value, by_language: byLang.checked, unit: unit.value,
+        const body = { id: d.id, name: name.value.trim(), category: cat.value, type: ITEM_TYPES.find((t) => t.id === type.value)?.base || 'consumable', kind: type.value, contact: contact.value, by_language: byLang.checked, unit: unit.value,
           box_size: val(boxSize), min_default: val(minDef), min_overrides: overrides, usage_per_fair: val(usage), weight_kg: val(weight) || 0, tracked: tracked.checked, note: note.value, sort: d.sort,
           auto_order: autoOrder.checked, odoo_factor: val(factor) || 1, odoo_pack: val(pack) || 1, odoo_unit: odooUnit.value.trim() || null,
           odoo_products: Object.fromEntries((byLang.checked ? LANGS : ['']).filter((k) => prodInputs[k]?.value).map((k) => [k, Number(prodInputs[k].value)])) };
@@ -2191,3 +2191,26 @@ function categoriesSheet() {
     } }, 'Save categories'));
 }
 const editCatsChip = () => (canEditItems() ? h('button', { class: 'chipedit', onclick: categoriesSheet, title: 'Edit categories' }, icon('pencil'), 'Categories') : null);
+
+function typesSheet(onDone) {
+  let list = ITEM_TYPES.map((t) => ({ ...t }));
+  const used = (id) => S.items.filter((i) => !i.archived && (i.kind || i.type) === id).length;
+  const box = h('div', { class: 'list' });
+  const draw = () => box.replaceChildren(...list.map((t, i) => h('div', { class: 'li wrap', style: 'gap:8px' },
+    h('input', { class: 'in grow', style: 'min-width:140px', value: t.name, 'aria-label': 'Type name', oninput: (e) => (t.name = e.target.value) }),
+    h('select', { class: 'in', style: 'width:auto', 'aria-label': 'Counted as', onchange: (e) => (t.base = e.target.value) },
+      [['consumable', 'Counted: quantity'], ['kit', 'Counted: present / missing / broken']].map(([v, n]) => h('option', { value: v, selected: t.base === v }, n))),
+    used(t.id) ? h('span', { class: 'small muted', style: 'width:70px;text-align:right' }, `${used(t.id)} items`)
+      : h('button', { class: 'btn sm ghost', style: 'width:70px', onclick: () => { list.splice(i, 1); draw(); } }, 'Delete'))));
+  draw();
+  const close = openSheet('Item types',
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'Name the types you use (e.g. Merch, Signage, Furniture) and say how each is counted: a quantity (brochures, beer) or present / missing / broken (tents, bikes). A type can be deleted once no item uses it.'),
+    box,
+    h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: () => { list.push({ id: 'type-' + Math.random().toString(36).slice(2, 7), name: '', base: 'consumable' }); draw(); box.lastChild?.querySelector('input')?.focus(); } }, '+ Add type'),
+    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: async () => {
+      const clean = list.map((t) => ({ ...t, name: t.name.trim() })).filter((t) => t.name);
+      if (!clean.length) return toast('Keep at least one type', true);
+      if (await act(() => api('/api/types', 'PUT', { types: clean }), 'Types saved')) { close(); if (typeof onDone === 'function') onDone(); }
+    } }, 'Save types'));
+}
+const editTypesChip = () => (canEditItems() ? h('button', { class: 'chipedit', onclick: () => typesSheet(), title: 'Edit item types' }, icon('pencil'), 'Types') : null);
