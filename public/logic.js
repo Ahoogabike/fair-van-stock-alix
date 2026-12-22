@@ -170,8 +170,8 @@ export function denyReason(person, action, body = {}) {
   if (!person) return 'Log in first';
   const role = person.role;
   if (role === 'admin') return null;
-  const opsOnly = ['fairs', 'locations', 'addresses', 'shipment', 'item_auto', 'export', 'cron', 'snooze', 'odoo_test', 'stock_any'];
-  const adminOnly = ['items', 'people', 'settings', 'link'];
+  const opsOnly = ['items', 'fairs', 'locations', 'addresses', 'shipment', 'item_auto', 'export', 'cron', 'snooze', 'odoo_test', 'stock_any'];
+  const adminOnly = ['people', 'settings', 'link'];
   if (adminOnly.includes(action)) return 'Only an admin can change this';
   if (role === 'ops') return null;
   if (opsOnly.includes(action)) return 'Only Julia or an admin can do this';

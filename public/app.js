@@ -394,7 +394,7 @@ const NAV = [
 ];
 const ROLE_PAGES = {
   rep: ['home', 'vans', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'garage', 'routes', 'history', 'inbox'],
-  ops: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'routes', 'fairs', 'history', 'inbox', 'admin'],
+  ops: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'routes', 'fairs', 'history', 'inbox', 'packing', 'admin'],
   admin: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'routes', 'fairs', 'history', 'inbox', 'packing', 'admin'],
 };
 // Occasional van responsible (e.g. Stuart): no van or garage of their own, only vans they are put on for a fair
@@ -1196,13 +1196,15 @@ function stockView() {
     for (const it of g) {
       for (const lang of it.by_language ? LANGS : ['']) {
         rows.push(h('tr', null,
-          h('td', null, it.name, lang ? [' ', h('span', { class: 'pill lang' }, lang)] : null, it.type === 'kit' ? [' ', h('span', { class: 'pill info' }, 'kit')] : null),
+          h('td', role() !== 'rep' ? { class: 'click', title: 'Edit item', onclick: () => itemSheet(it) } : null, it.name, lang ? [' ', h('span', { class: 'pill lang' }, lang)] : null, it.type === 'kit' ? [' ', h('span', { class: 'pill info' }, 'kit')] : null),
           cols.map((c) => (it.type === 'kit' && c.kind === 'van' ? kitCell(c, it) : stockCell(c, it, lang)))));
       }
     }
   }
   return h('div', null,
-    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Stock per location'), exportButtons(['stock'])),
+    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Stock per location'),
+      role() !== 'rep' ? h('button', { class: 'btn primary sm', onclick: () => { ui.adminCat = ui.stockCat; itemSheet(null); } }, '+ Add item') : null,
+      exportButtons(['stock'])),
     h('div', { class: 'chips', style: 'margin-bottom:12px' }, [['all', 'All'], ...CATEGORIES.map((c) => [c.id, c.name])].map(([id, n]) => h('button', { class: ui.stockCat === id ? 'on' : '', onclick: () => { ui.stockCat = id; render(); } }, n))),
     h('div', { class: 'tablewrap' }, h('table', { class: 't' },
       h('thead', null, h('tr', null, h('th', null, 'Item'), cols.map((c) => h('th', { class: c.kind === 'van' ? 'van' : '' },
@@ -1444,7 +1446,7 @@ function exportButtons(tables) {
 
 // ============================================================ admin
 function adminView() {
-  const tabs = [['items', 'Items'], ['locations', 'Vans & holders'], ['addresses', 'Addresses'], ['people', 'People'], ['settings', 'Settings']].filter(([id]) => role() === 'admin' || ['locations', 'addresses'].includes(id));
+  const tabs = [['items', 'Items'], ['locations', 'Vans & holders'], ['addresses', 'Addresses'], ['people', 'People'], ['settings', 'Settings']].filter(([id]) => role() === 'admin' || ['items', 'locations', 'addresses'].includes(id));
   if (!tabs.some(([id]) => id === ui.adminTab)) ui.adminTab = tabs[0][0];
   const body = { items: adminItems, locations: adminLocations, addresses: adminAddresses, people: adminPeople, settings: adminSettings }[ui.adminTab]();
   return h('div', null, h('h1', null, 'Admin'),
@@ -2045,6 +2047,9 @@ function helpSheet() {
       'Admin → Addresses: places that come back, offered when confirming a delivery.',
       'Stock → Check under a holder to count a garage.',
       'Every table has Excel and CSV buttons.'),
+    topic('Add or change items',
+      'Packing list or Stock → + Add item. Tap an item name to edit it: name, unit, minimum per van, contact, Odoo product.',
+      'A new item shows up straight away in every van, garage, stock check and report.'),
   ];
   const admin = [
     topic('Packing list',
@@ -2104,7 +2109,7 @@ function vanGauge(vanId, { dark = false, big = false } = {}) {
 // ============================================================ auto-order from BrainLog: switch per item (Alix and Julia)
 function autoOrderSwitch(it) {
   const linked = hasOdooProduct(it);
-  if (!linked) return role() === 'admin'
+  if (!linked) return role() !== 'rep'
     ? h('button', { class: 'btn sm ghost', style: 'min-height:30px', onclick: () => itemSheet(it) }, 'Link Odoo product')
     : h('span', { class: 'small muted' }, 'No Odoo product');
   const inp = h('input', { type: 'checkbox', checked: !!it.auto_order, 'aria-label': `Auto-order ${it.name} from BrainLog` });
@@ -2129,7 +2134,7 @@ function autoOrderCard() {
       h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name), h('div', { class: 'sub' }, it.type === 'kit' ? 'Kit: ordered when missing or broken' : 'Consumable: ordered below minimum')),
       autoOrderSwitch(it)))),
     unlinked.length ? h('details', { class: 'cat', style: 'margin-top:10px' }, h('summary', null, `${unlinked.length} items without an Odoo product`),
-      h('p', { class: 'small muted' }, `${unlinked.map((i) => i.name).join(', ')}. ${role() === 'admin' ? 'Link one in the Packing list to make it orderable.' : 'Ask Alix to link the product to make one orderable.'}`)) : null);
+      h('p', { class: 'small muted' }, `${unlinked.map((i) => i.name).join(', ')}. Link one in the Packing list (tap the item) to make it orderable.`)) : null);
 }
 
 // ============================================================ "Ordered" mark on consumables
