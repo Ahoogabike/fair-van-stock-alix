@@ -17,6 +17,10 @@ export async function withConnections(env) {
   const from = {};
   for (const r of rows) if (CONNECTION_KEYS.includes(r.key) && r.value) { merged[r.key] = r.value; from[r.key] = 'app'; }
   for (const k of CONNECTION_KEYS) if (!from[k] && env[k]) from[k] = 'github';
+  // "Send as" defaults to the admin's own email from People (no addresses in the code)
+  if (!merged.MAIL_SENDER) {
+    try { merged.MAIL_SENDER = (await env.DB.prepare("SELECT email FROM people WHERE role = 'admin' AND email != '' ORDER BY sort, name LIMIT 1").first())?.email || ''; } catch { /* ignore */ }
+  }
   merged.__connFrom = from;
   merged.__base = env;
   return merged;
@@ -51,7 +55,7 @@ export async function saveConnections(env, body, by) {
 // ------------------------------------------------------------------ email
 export const graphReady = (env) => !!(env.GRAPH_TENANT_ID && env.GRAPH_CLIENT_ID && env.GRAPH_CLIENT_SECRET);
 export const mailVia = (env) => (graphReady(env) ? 'outlook' : env.RESEND_API_KEY && env.MAIL_FROM ? 'resend' : null);
-export const mailSender = (env) => String(env.MAIL_SENDER || 'alix@ahooga.bike').trim();
+export const mailSender = (env) => String(env.MAIL_SENDER || '').trim();
 
 let tokenCache = null;   // { key, token, until }
 async function graphToken(env) {

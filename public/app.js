@@ -1744,7 +1744,7 @@ function connectionsCard() {
     const lbl = (t, k) => h('label', { class: 'f' }, t, tag(k));
     const f = {
       ODOO_URL: txt('ODOO_URL', 'https://ahooga.odoo.com'), ODOO_DB: txt('ODOO_DB', 'logicasoft-aho-18-0-21599177'), ODOO_LOGIN: txt('ODOO_LOGIN', 'your Odoo login email'), ODOO_API_KEY: sec('ODOO_API_KEY'),
-      GRAPH_TENANT_ID: txt('GRAPH_TENANT_ID', 'Directory (tenant) ID'), GRAPH_CLIENT_ID: txt('GRAPH_CLIENT_ID', 'Application (client) ID'), GRAPH_CLIENT_SECRET: sec('GRAPH_CLIENT_SECRET'), MAIL_SENDER: txt('MAIL_SENDER', 'alix@ahooga.bike'),
+      GRAPH_TENANT_ID: txt('GRAPH_TENANT_ID', 'Directory (tenant) ID'), GRAPH_CLIENT_ID: txt('GRAPH_CLIENT_ID', 'Application (client) ID'), GRAPH_CLIENT_SECRET: sec('GRAPH_CLIENT_SECRET'), MAIL_SENDER: txt('MAIL_SENDER', 'your own email address'),
     };
     const out = h('div');
     const save = async (keys, msg) => {
@@ -1776,7 +1776,7 @@ function connectionsCard() {
           h('li', null, 'Copy the Application (client) ID and the Directory (tenant) ID from its Overview page.'),
           h('li', null, 'Certificates & secrets → New client secret (24 months) → copy the Value straight away.'),
           h('li', null, 'API permissions → Add → Microsoft Graph → Application permissions → Mail.Send → then “Grant admin consent for Ahooga”.'),
-          h('li', null, 'Optional but wise: limit the app to the alix@ahooga.bike mailbox with an Exchange application access policy, so it cannot send as anyone else.'))),
+          h('li', null, 'Optional but wise: limit the app to the one mailbox it sends from with an Exchange application access policy, so it cannot send as anyone else.'))),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn primary sm', onclick: () => act(() => save(['GRAPH_TENANT_ID', 'GRAPH_CLIENT_ID', 'GRAPH_CLIENT_SECRET', 'MAIL_SENDER'], 'Outlook saved')) }, 'Save Outlook'),
         h('button', { class: 'btn sm', onclick: async () => {
@@ -1804,6 +1804,13 @@ function odooSettingsCard() {
     return { box, value: () => [...sel].join(',') };
   };
   const repl = pick('replacement_notify'), rest = pick('restock_notify');
+  const tickOn = h('input', { type: 'checkbox', checked: String(S.settings.odoo_tickets ?? '1') !== '0' });
+  const tickTeam = num('odoo_ticket_team_id', '8 = Supply Chain');
+  const tickUser = h('input', { class: 'in', value: S.settings.odoo_ticket_assignee || '', placeholder: 'Julia’s Odoo login (default)' });
+  const ccSel = new Set(String(S.settings.odoo_ticket_cc ?? 'alix').split(',').filter(Boolean));
+  const ccBox = h('div', { class: 'chips' });
+  const drawCc = () => ccBox.replaceChildren(...S.people.map((p) => h('button', { type: 'button', class: ccSel.has(p.id) ? 'on' : '', onclick: () => { ccSel.has(p.id) ? ccSel.delete(p.id) : ccSel.add(p.id); drawCc(); } }, p.name)));
+  drawCc();
   const out = h('div');
   return h('div', { class: 'card' }, h('h3', null, 'Notifications and Odoo'),
     h('div', { class: 'row wrap small', style: 'gap:6px' },
@@ -1820,9 +1827,16 @@ function odooSettingsCard() {
       h('div', null, h('label', { class: 'f' }, 'Working days BrainLog needs'), prep),
       h('div', null, h('label', { class: 'f' }, 'Used at fair: operation type'), usedType),
       h('div', null, h('label', { class: 'f' }, 'Used at fair: destination location'), usedLoc)),
+    h('h4', null, 'Odoo Helpdesk tickets'),
+    h('label', { class: 'check' }, tickOn, 'Open an Odoo ticket instead of an email (broken or missing kit, low stock, refills, failed transfers)'),
+    h('div', { class: 'grid2' },
+      h('div', null, h('label', { class: 'f' }, 'Helpdesk team'), tickTeam),
+      h('div', null, h('label', { class: 'f' }, 'Assign to (Odoo login)'), tickUser)),
+    h('label', { class: 'f' }, 'Always in copy (plus whoever reported it and the van’s rep)'), ccBox,
+    h('p', { class: 'small muted' }, 'One ticket per problem. Updates are posted on the same ticket, and the app closes it once the problem is solved. Odoo emails the people in copy. If Odoo is not reachable, the app sends an email instead.'),
     h('p', { class: 'small muted' }, 'Restocks: operation “Send to fair van”, BrainLog stock → the van’s Odoo location, delivery contact “Ahooga <van> – <fair>” with the confirmed address. Scheduled date = arrival date minus the working days above. Used at fair: counts that went down in an after-fair report leave the van location with this operation; empty = off.'),
     h('div', { class: 'row wrap' },
-      h('button', { class: 'btn primary sm', onclick: () => act(() => api('/api/settings', 'PUT', { odoo_source_location_id: src.value, odoo_picking_type_id: type.value, odoo_parent_partner_id: parent.value, odoo_prep_days: prep.value, odoo_used_picking_type_id: usedType.value, odoo_used_location_id: usedLoc.value, odoo_auto_confirm: autoConfirm.checked ? '1' : '0', replacement_notify: repl.value(), restock_notify: rest.value() }), 'Saved') }, 'Save'),
+      h('button', { class: 'btn primary sm', onclick: () => act(() => api('/api/settings', 'PUT', { odoo_source_location_id: src.value, odoo_picking_type_id: type.value, odoo_parent_partner_id: parent.value, odoo_prep_days: prep.value, odoo_used_picking_type_id: usedType.value, odoo_used_location_id: usedLoc.value, odoo_auto_confirm: autoConfirm.checked ? '1' : '0', replacement_notify: repl.value(), restock_notify: rest.value(), odoo_tickets: tickOn.checked ? '1' : '0', odoo_ticket_team_id: tickTeam.value, odoo_ticket_assignee: tickUser.value.trim(), odoo_ticket_cc: [...ccSel].join(',') }), 'Saved') }, 'Save'),
       h('button', { class: 'btn sm', onclick: async () => {
         out.replaceChildren(h('div', { class: 'small muted' }, 'Testing…'));
         try {

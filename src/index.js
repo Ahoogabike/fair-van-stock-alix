@@ -1,4 +1,5 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
+import { ticket, closeTicket, openTickets, ticketsOn } from './tickets.js';
 import { withConnections, connectionsView, saveConnections, mailVia, mailSender, sendViaGraph } from './connections.js';
 import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct, orderedInfo, fairFactor, qtyAt, niceDate } from '../public/logic.js';
 import { odoo, odooReady, odooTarget, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
@@ -612,12 +613,37 @@ async function runCron(env, cron) {
   const reminders = alerts.filter((a) => a.kind === 'stock_check' && (!known[a.key] ||
     daysBetween((known[a.key].first_seen || '').slice(0, 10) || todayISO(), todayISO()) >= setting(state, 'stock_check_days', 14)));
   for (const a of reminders) stmts.push(db.prepare('INSERT INTO alert_state (key, first_seen, notified) VALUES (?, ?, 1)').bind(a.key, now()));
+  // Stock problems become Odoo tickets for Julia (copy to the van's people and Alix); solved ones are closed
+  const TICKET_KINDS = ['reorder', 'holder_low', 'shipment_late'];
+  if (ticketsOn(env, state.settings)) {
+    // One ticket per van and fair (not one per item): new shortages are added to the open ticket
+    const groups = {};
+    for (const a of fresh.filter((x) => TICKET_KINDS.includes(x.kind))) {
+      const k = `stock:${a.vanId || 'none'}:${a.fairId || 'none'}`;
+      (groups[k] ||= []).push(a);
+    }
+    for (const [key, list] of Object.entries(groups)) {
+      const a0 = list[0], van = state.loc[a0.vanId], fair = state.fair[a0.fairId];
+      const holders = list.filter((a) => a.kind === 'holder_low').flatMap((a) => state.people.filter((p) => p.location_id === a.key.split(':')[1]).map((p) => p.id));
+      const text = [`${list.length > 1 ? `${list.length} things need` : 'Something needs'} sorting for ${van?.name || 'a van'}${fair ? ` before ${fair.name} (${niceDate(fair.start_date)})` : ''}:`, '',
+        ...list.map((a) => `• ${a.title}${a.detail ? ` (${a.detail})` : ''}${a.who ? `. Usually: ${a.who}` : ''}`),
+        '', 'This ticket closes by itself once the app sees everything is in place.'].join('\n');
+      try {
+        await ticket(env, state.settings, { key, title: `${van?.name || 'Stock'}: ${list.length > 1 ? list.length + ' things' : list[0].title.replace(/^Order /, '')} to sort${fair ? ' before ' + fair.name : ''}`,
+          text, requesters: [...holders, ...(a0.vanId ? vanPeople(state, a0.vanId) : [])] });
+      } catch (e) { console.error('alert ticket', key, e.message); }
+    }
+    try { await closeSolvedTickets(env, state, alerts, TICKET_KINDS); } catch (e) { console.error('close tickets', e.message); }
+  }
   if (fresh.length) {
     const title = `${fresh.length} new alert${fresh.length > 1 ? 's' : ''}`;
     const text = [`${fresh.length > 1 ? 'A few things need' : 'Something needs'} your attention:`, '',
       ...fresh.map((a) => `• ${a.title}${a.detail ? `\n  ${a.detail}` : ''}${a.who ? `\n  Who: ${a.who}` : ''}`)].join('\n');
     stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'alert', ?, ?)").bind(now(), title, text));
-    await notify(env, 'alert', title, text);
+    // Alerts that became Odoo tickets are not emailed again
+    const mail = ticketsOn(env, state.settings) ? fresh.filter((a) => !TICKET_KINDS.includes(a.kind)) : fresh;
+    if (mail.length) await notify(env, 'alert', `${mail.length} new alert${mail.length > 1 ? 's' : ''}`,
+      [`${mail.length > 1 ? 'A few things need' : 'Something needs'} your attention:`, '', ...mail.map((a) => `• ${a.title}${a.detail ? `\n  ${a.detail}` : ''}${a.who ? `\n  Who: ${a.who}` : ''}`)].join('\n'));
   }
   if (reminders.length) {
     stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'reminder', ?, ?)")
@@ -657,6 +683,45 @@ function digestText(state, alerts) {
   return lines.join('\n');
 }
 
+
+// Who a van's tickets are copied to: its reps and the captain of its next fair
+function vanPeople(st, vanId) {
+  const f = nextFair(st, vanId);
+  const cap = f ? captainOf(st, f) : null;
+  return [...new Set([...st.people.filter((p) => p.van_id === vanId).map((p) => p.id), ...(cap ? [cap.id] : [])])];
+}
+const personByName = (st, name) => st.people.find((p) => p.name === name)?.id || null;
+
+// Ticket first; email only when tickets are off or Odoo refused
+async function ticketOrEmail(env, st, t, emailTo) {
+  if (ticketsOn(env, st.settings)) {
+    try { return await ticket(env, st.settings, t); }
+    catch (e) { console.error('odoo ticket', t.key, e.message); }
+  }
+  await sendEmail(env, emailTo, t.title, t.text);
+  return null;
+}
+
+
+async function closeSolvedTickets(env, st, alerts, kinds) {
+  const stillOpen = new Set(alerts.filter((a) => kinds.includes(a.kind)).map((a) => `stock:${a.vanId || 'none'}:${a.fairId || 'none'}`));
+  for (const t of await openTickets(env.DB)) {
+    const [kind, a, b] = t.key.split(':');
+    let done = null;
+    if (kind === 'stock' && !stillOpen.has(t.key)) done = 'Everything on this ticket is in place now: stock is back above the minimum or the shipment arrived. Closing.';
+    if (kind === 'restock') {
+      const r = await env.DB.prepare('SELECT status, odoo_name FROM restocks WHERE id = ?').bind(Number(a)).first();
+      if (!r || r.status === 'delivered') done = `Delivered${r?.odoo_name ? ' (' + r.odoo_name + ')' : ''} and booked into the van in the app. Closing.`;
+      if (r?.status === 'cancelled') done = 'This refill is no longer needed (the van was loaded or the fair changed). Closing.';
+    }
+    if (kind === 'kit') {
+      const k = await env.DB.prepare('SELECT status FROM van_kit WHERE van_id = ? AND item_id = ?').bind(a, b).first();
+      if (!k || !['missing', 'broken', 'ordered'].includes(k.status)) done = `Back in order in ${st.loc[a]?.name || a} (status: ${k?.status || 'ok'}). Closing.`;
+    }
+    if (done) await closeTicket(env, st.settings, t.key, done);
+  }
+}
+
 // ------------------------------------------------------------------ broken / missing kit → Julia, immediately
 async function emailsFor(db, idsCsv) {
   const ids = String(idsCsv || 'julia').split(',').map((x) => x.trim()).filter(Boolean);
@@ -680,7 +745,8 @@ async function notifyReplacement(env, list, by) {
         r.note ? `Their note: "${r.note}"` : null,
       ].filter(Boolean).join('\n');
       await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.vanId).run();
-      await sendEmail(env, await emailsFor(db, st.settings.replacement_notify), title, text);
+      await ticketOrEmail(env, st, { key: `kit:${r.vanId}:${r.itemId}`, title, text, requesters: [personByName(st, by), ...vanPeople(st, r.vanId)] },
+        await emailsFor(db, st.settings.replacement_notify));
     }
   } catch (e) { console.error('replacement notify', e); }
 }
@@ -744,7 +810,8 @@ async function syncRestocks(env, ctx) {
     const cap = captainOf(st, fair);
     const repIds = [...st.people.filter((p) => p.van_id === f.vanId).map((p) => p.id), ...(cap ? [cap.id] : [])];
     const to = [...new Set([...(await emailsFor(db, [...repIds, ...String(st.settings.restock_notify || 'julia').split(',')].join(',')))])];
-    const send = sendEmail(env, to, title, text);
+    const row = await db.prepare("SELECT id FROM restocks WHERE van_id = ? AND fair_id IS ? AND status = 'awaiting_address' ORDER BY id DESC LIMIT 1").bind(f.vanId, f.fairId || null).first();
+    const send = ticketOrEmail(env, st, { key: `restock:${row?.id ?? f.vanId + '|' + f.fairId}`, title: `Refill ${van.name}${fair ? ' before ' + fair.name : ''}`, text, requesters: [...new Set(repIds)] }, to);
     if (ctx) ctx.waitUntil(send); else await send;
   }
   return { needs: needs.length, created: fresh.length };
@@ -811,10 +878,18 @@ async function restockAction(env, id, action, b, who) {
       '', `Delivery to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}`, `Address confirmed by ${by}, thanks!`,
       '', 'When it arrives, tap Arrived under On the way in the app.'].join('\n');
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.van_id).run();
-    await sendEmail(env, await emailsFor(db, st.settings.restock_notify), title, text);
+    await ticketOrEmail(env, st, { key: `restock:${id}`, title: `Refill ${van.name}${fair ? ' before ' + fair.name : ''}`, text, requesters: [who?.id, ...vanPeople(st, r.van_id)] },
+      await emailsFor(db, st.settings.restock_notify));
     return { ok: true, odoo: res };
   } catch (e) {
     await db.prepare("UPDATE restocks SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(e.message, now(), id).run();
+    try {
+      const st = indexState(await loadState(db, env));
+      const van = st.loc[r.van_id], fair = st.fair[r.fair_id];
+      await ticketOrEmail(env, st, { key: `restock:${id}`, title: `Refill ${van?.name || r.van_id}${fair ? ' before ' + fair.name : ''}`,
+        text: `The Odoo transfer for ${van?.name || r.van_id} could not be created after ${by || 'someone'} confirmed the address.\n\nOdoo said: ${e.message}\n\nFix it and press Try again under Restocks in the app.`,
+        requesters: [who?.id, ...vanPeople(st, r.van_id)] }, await emailsFor(db, st.settings.restock_notify));
+    } catch (e2) { console.error('restock failed ticket', e2); }
     return { ok: false, error: e.message };
   }
 }
@@ -912,7 +987,8 @@ async function bookUsed(env, vanId, fairId, used, by) {
     const text = [`Here's what was used or given away at ${fair?.name || 'the fair'}:`, ...lines.map((l) => '• ' + l.label), '',
       res.done ? 'It has been booked out of the van in Odoo, nothing else to do.' : 'It is in Odoo as To Do: could you validate it there?'].join('\n');
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, vanId).run();
-    if (!res.done) await sendEmail(env, await emailsFor(db, st.settings.restock_notify), title, text);
+    if (!res.done) await ticketOrEmail(env, st, { key: `used:${vanId}:${fairId}`, title, text, requesters: [personByName(st, by), ...vanPeople(st, vanId)] },
+      await emailsFor(db, st.settings.restock_notify));
   } catch (e) {
     console.error('used at fair', e);
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), 'Could not book used material in Odoo', e.message, vanId).run();
