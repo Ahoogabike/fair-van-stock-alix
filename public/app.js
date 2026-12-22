@@ -1,7 +1,7 @@
 import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
-  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, captainOf, closures, fairFactor,
+  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, captainOf, closures, fairFactor,
 } from './logic.js';
 
 // ============================================================ state
@@ -1031,7 +1031,7 @@ function restocksView() {
   const done = list.filter((r) => !OPEN_RESTOCK.includes(r.status));
   return h('div', null,
     h('h1', null, 'Restocks'),
-    h('p', { class: 'small muted' }, 'Brochures, beers, stickers and tote bags are ordered from BrainLog automatically when a van runs short before a fair. Confirm the delivery address and the draft transfer is created in Odoo for Julia to confirm.'),
+    h('p', { class: 'small muted' }, 'Items switched to auto-order are ordered from BrainLog when a van runs short before a fair, or when kit is missing or broken. Confirm the delivery address and the app sends a “Send to fair van” transfer to BrainLog in Odoo.'),
     S.config && !S.config.odooConnected ? h('div', { class: 'warn', style: 'margin-bottom:12px' }, 'Odoo is not connected yet: confirmed restocks will show an error until the Odoo secrets are set.') : null,
     open.length ? open.map(restockCard) : h('div', { class: 'empty' }, 'No open restocks'),
     done.length ? [h('h2', null, 'Done'), done.slice(0, 15).map(restockCard)] : null);
@@ -1097,7 +1097,7 @@ function packingView() {
       h('div', { class: 'small' }, h('strong', null, 'How to fill it: '), 'Default applies to every van. In a van column: a number overrides it, ', h('strong', null, '0'), ' = not needed in that van, ', h('strong', null, '✓'), ' = needed without minimum, empty = use the default. For kit the number is how many must be packed; for consumables it is the minimum per fair (per language for brochures, catalogues and magazines). Changes save as you leave the cell.'),
       noMin.length ? h('div', { class: 'warn' }, `No minimum yet, so no alerts or restocks: ${noMin.map((i) => i.name).join(', ')}`) : null),
     h('div', { class: 'tablewrap tall' }, h('table', { class: 't packing' },
-      h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', null, 'Type'), h('th', { class: 'num' }, 'Default'), vans.map((v) => h('th', { class: 'num van' }, v.name)), h('th', null, 'Contact'), h('th', null, 'Odoo'))),
+      h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', null, 'Type'), h('th', { class: 'num' }, 'Default'), vans.map((v) => h('th', { class: 'num van' }, v.name)), h('th', null, 'Contact'), h('th', null, 'Auto-order'))),
       h('tbody', null, CATEGORIES.map((c) => {
         const g = items.filter((i) => i.category === c.id);
         return [h('tr', { class: 'grp' }, h('td', { colspan: vans.length + 5 }, h('div', { class: 'row' }, h('span', { class: 'grow' }, c.name),
@@ -1110,7 +1110,7 @@ function packingView() {
             it.tracked ? defCell(it) : h('td'),
             vans.map((v) => (it.tracked ? minCell(it, v.id) : h('td'))),
             h('td', null, it.contact),
-            h('td', null, it.auto_order ? h('span', { class: 'pill y' }, 'Auto restock') : '')))];
+            h('td', null, autoOrderSwitch(it))))];
       })))),
     h('p', { class: 'small muted' }, 'Click an item name to edit its details, unit, weight, Odoo mapping or remove it.'));
 }
@@ -1169,7 +1169,8 @@ function lowStockView() {
         vans.map((v) => { const q = qtyAt(S, v.id, r.it.id, r.lang); const low = r.belowMin.includes(v.id); return h('td', { class: `num van click`, style: low ? 'color:var(--red)' : q ? '' : 'color:var(--grey-3)', onclick: () => consSheet(v.id, r.it, r.lang) }, q ? fmtQ(r.it, q) : low ? '0' : '·'); }),
         h('td', { class: 'num' }, r.need ? fmtQ(r.it, r.need) : '·'),
         h('td', { class: 'num', style: r.gap ? 'color:var(--red)' : '' }, r.gap ? fmtQ(r.it, r.gap) : '·'),
-        h('td', { class: 'wrap small' }, r.gap ? `Order from supplier → ${r.it.contact}` : r.onOrder ? 'Restock open' : r.belowMin.length ? `Load / ship to ${r.belowMin.map((id) => S.loc[id].name).join(', ')}` : 'OK')))))) : h('div', { class: 'empty' }, 'Nothing low for the fairs coming up. 👌'));
+        h('td', { class: 'wrap small' }, r.gap ? `Order from supplier → ${r.it.contact}` : r.onOrder ? 'Restock open' : r.belowMin.length ? `Load / ship to ${r.belowMin.map((id) => S.loc[id].name).join(', ')}` : 'OK')))))) : h('div', { class: 'empty' }, 'Nothing low for the fairs coming up. 👌'),
+    autoOrderCard());
 }
 
 // ============================================================ stock per holder
@@ -1657,7 +1658,9 @@ function adminSettings() {
 function odooSettingsCard() {
   const cfg = S.config || {};
   const num = (k, ph) => h('input', { class: 'in', type: 'number', min: 0, value: S.settings[k] ?? '', placeholder: ph });
-  const src = num('odoo_source_location_id', '60 = Brain/Stock'), type = num('odoo_picking_type_id', 'operation type id'), parent = num('odoo_parent_partner_id', 'optional');
+  const src = num('odoo_source_location_id', '60 = Brain/Stock'), type = num('odoo_picking_type_id', '365 = Send to fair van'), parent = num('odoo_parent_partner_id', 'optional');
+  const prep = num('odoo_prep_days', '3'), usedType = num('odoo_used_picking_type_id', 'ask Mass'), usedLoc = num('odoo_used_location_id', 'ask Mass');
+  const autoConfirm = h('input', { type: 'checkbox', checked: String(S.settings.odoo_auto_confirm ?? '1') !== '0' });
   const pick = (key) => {
     const sel = new Set(String(S.settings[key] ?? 'julia').split(',').filter(Boolean));
     const box = h('div', { class: 'chips' });
@@ -1677,9 +1680,14 @@ function odooSettingsCard() {
       h('div', null, h('label', { class: 'f' }, 'Odoo source location'), src),
       h('div', null, h('label', { class: 'f' }, 'Odoo operation type'), type),
       h('div', null, h('label', { class: 'f' }, 'Parent contact for addresses'), parent)),
-    h('p', { class: 'small muted' }, 'Transfers are created as drafts: BrainLog stock → the van’s Odoo location, with the confirmed address as delivery contact. Van locations are set under Vans & holders.'),
+    h('label', { class: 'check', style: 'margin-top:10px' }, autoConfirm, 'Mark as To Do straight away (a draft is never sent to BrainLog)'),
+    h('div', { class: 'grid2', style: 'grid-template-columns:1fr 1fr 1fr' },
+      h('div', null, h('label', { class: 'f' }, 'Working days BrainLog needs'), prep),
+      h('div', null, h('label', { class: 'f' }, 'Used at fair: operation type'), usedType),
+      h('div', null, h('label', { class: 'f' }, 'Used at fair: destination location'), usedLoc)),
+    h('p', { class: 'small muted' }, 'Restocks: operation “Send to fair van”, BrainLog stock → the van’s Odoo location, delivery contact “Ahooga <van> – <fair>” with the confirmed address. Scheduled date = arrival date minus the working days above. Used at fair: counts that went down in an after-fair report leave the van location with this operation; empty = off.'),
     h('div', { class: 'row wrap' },
-      h('button', { class: 'btn primary sm', onclick: () => act(() => api('/api/settings', 'PUT', { odoo_source_location_id: src.value, odoo_picking_type_id: type.value, odoo_parent_partner_id: parent.value, replacement_notify: repl.value(), restock_notify: rest.value() }), 'Saved') }, 'Save'),
+      h('button', { class: 'btn primary sm', onclick: () => act(() => api('/api/settings', 'PUT', { odoo_source_location_id: src.value, odoo_picking_type_id: type.value, odoo_parent_partner_id: parent.value, odoo_prep_days: prep.value, odoo_used_picking_type_id: usedType.value, odoo_used_location_id: usedLoc.value, odoo_auto_confirm: autoConfirm.checked ? '1' : '0', replacement_notify: repl.value(), restock_notify: rest.value() }), 'Saved') }, 'Save'),
       h('button', { class: 'btn sm', onclick: async () => {
         out.replaceChildren(h('div', { class: 'small muted' }, 'Testing…'));
         try {
@@ -1984,8 +1992,9 @@ function helpSheet() {
       'Low stock shows every consumable against the fairs coming up.',
       '“Gap” is what holders and vans together can’t cover: order that from the supplier.'),
     topic('Restocks from BrainLog',
-      'They are created by themselves when a van runs short before a fair.',
-      'The van responsible confirms the address; you get a draft transfer in Odoo to check and confirm.',
+      'They are created by themselves when a van runs short before a fair, or when kit is marked missing or broken.',
+      'The van responsible confirms the address; the app sends a “Send to fair van” transfer to BrainLog as To Do. You get the email with the link.',
+      'Switch items on or off for auto-order at the bottom of Low stock.',
       'You can also confirm the address yourself from Restocks.'),
     topic('Send something to a van or garage',
       'On the way → + New shipment. Pick from, to, items and the expected date.',
@@ -2054,4 +2063,35 @@ function vanGauge(vanId, { dark = false, big = false } = {}) {
     t.content.firstChild,
     h('div', null, h('div', { class: 'pct' }, `${pct}%`),
       h('div', { class: 'small', style: dark ? 'color:#b9b9b5' : '' }, r.total ? `${r.ready} of ${r.total} items ready${fair ? '' : ' (no fair yet)'}` : 'Nothing to pack')));
+}
+
+// ============================================================ auto-order from BrainLog: switch per item (Alix and Julia)
+function autoOrderSwitch(it) {
+  const linked = hasOdooProduct(it);
+  if (!linked) return role() === 'admin'
+    ? h('button', { class: 'btn sm ghost', style: 'min-height:30px', onclick: () => itemSheet(it) }, 'Link Odoo product')
+    : h('span', { class: 'small muted' }, 'No Odoo product');
+  const inp = h('input', { type: 'checkbox', checked: !!it.auto_order, 'aria-label': `Auto-order ${it.name} from BrainLog` });
+  inp.addEventListener('change', async () => {
+    try {
+      await api('/api/items/auto', 'PUT', { id: it.id, auto_order: inp.checked });
+      it.auto_order = inp.checked; S.item[it.id] = it;
+      toast(inp.checked ? `${it.name}: ordered from BrainLog automatically` : `${it.name}: no automatic orders`);
+    } catch (e) { inp.checked = !inp.checked; toast(e.message, true); }
+  });
+  return h('label', { class: 'switch', title: 'Order from BrainLog automatically when a van runs short' }, inp, h('span', { class: 'track' }), h('span', { class: 'small' }, 'Auto'));
+}
+
+function autoOrderCard() {
+  const all = activeItems(S).filter((i) => i.tracked);
+  const items = all.filter(hasOdooProduct);
+  const unlinked = all.filter((i) => !hasOdooProduct(i));
+  return h('div', { class: 'card', style: 'margin-top:16px' },
+    h('h3', { style: 'margin-top:0' }, 'Auto-order from BrainLog'),
+    h('p', { class: 'small muted' }, 'Switched on: when a van runs short before a fair (consumables) or kit is marked missing or broken, the app prepares a transfer “Send to fair van” from BrainLog. The van responsible or you confirm the delivery address, then it goes to BrainLog as To Do.'),
+    h('div', { class: 'list' }, items.map((it) => h('div', { class: 'li' },
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name), h('div', { class: 'sub' }, it.type === 'kit' ? 'Kit: ordered when missing or broken' : 'Consumable: ordered below minimum')),
+      autoOrderSwitch(it)))),
+    unlinked.length ? h('details', { class: 'cat', style: 'margin-top:10px' }, h('summary', null, `${unlinked.length} items without an Odoo product`),
+      h('p', { class: 'small muted' }, `${unlinked.map((i) => i.name).join(', ')}. ${role() === 'admin' ? 'Link one in the Packing list to make it orderable.' : 'Ask Alix to link the product to make one orderable.'}`)) : null);
 }

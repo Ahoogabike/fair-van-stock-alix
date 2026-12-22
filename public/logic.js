@@ -37,6 +37,19 @@ export function odooLine(item, lang, qty) {
 
 // Van shortages of auto-order items that the home holder can't cover: these become restock requests.
 // Quantity tops the van up to one fair's use (or the minimum if that is higher). Lines already on order are skipped.
+// An item can be ordered from BrainLog when it has an Odoo product
+export const hasOdooProduct = (it) => Object.values(it?.odoo_products || {}).some((v) => Number(v) > 0);
+
+// Arrival deadline → Odoo scheduled date: N working days earlier, so BrainLog has time to pick and ship
+export function scheduledFor(arriveISO, workDays = 3) {
+  if (!arriveISO) return null;
+  const d = new Date(arriveISO + 'T00:00:00Z');
+  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() - 1);   // delivered by Friday if due on a weekend
+  let left = Math.max(0, Number(workDays) || 0);
+  while (left > 0) { d.setUTCDate(d.getUTCDate() - 1); const wd = d.getUTCDay(); if (wd !== 0 && wd !== 6) left -= 1; }
+  return d.toISOString().slice(0, 10);
+}
+
 export function restockNeeds(state, today = todayISO()) {
   const horizon = setting(state, 'horizon_days', 30);
   const out = [];
@@ -44,7 +57,19 @@ export function restockNeeds(state, today = todayISO()) {
     const fair = nextFair(state, van.id, today);
     if (!fair || daysBetween(today, fair.start_date) > horizon) continue;
     for (const it of activeItems(state)) {
-      if (!it.auto_order || it.type !== 'consumable' || !it.tracked) continue;
+      if (!it.auto_order || !it.tracked) continue;
+      if (it.type === 'kit') {
+        // Kit is ordered when it is marked missing or broken in the van
+        const { needed, min } = minFor(it, van.id);
+        if (!needed) continue;
+        const st = kitStatus(state, van.id, it.id).status;
+        if (!['missing', 'broken'].includes(st)) continue;
+        const r = state.restockIndex?.[`${van.id}|${it.id}|`];
+        if (r && r.status !== 'awaiting_address') continue;
+        out.push({ vanId: van.id, fairId: fair.id, itemId: it.id, lang: '', qty: Math.max(1, Number(min) || 1) });
+        continue;
+      }
+      if (it.type !== 'consumable') continue;
       const { needed, min: baseMin } = minFor(it, van.id);
       if (!needed || !baseMin) continue;
       const factor = fairFactor(fair);
@@ -131,7 +156,7 @@ export function denyReason(person, action, body = {}) {
   if (!person) return 'Log in first';
   const role = person.role;
   if (role === 'admin') return null;
-  const opsOnly = ['fairs', 'locations', 'addresses', 'shipment', 'export', 'cron', 'snooze', 'odoo_test', 'stock_any'];
+  const opsOnly = ['fairs', 'locations', 'addresses', 'shipment', 'item_auto', 'export', 'cron', 'snooze', 'odoo_test', 'stock_any'];
   const adminOnly = ['items', 'people', 'settings', 'link'];
   if (adminOnly.includes(action)) return 'Only an admin can change this';
   if (role === 'ops') return null;

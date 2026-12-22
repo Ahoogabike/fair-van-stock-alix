@@ -1,6 +1,6 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
-import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf } from '../public/logic.js';
-import { odooReady, createRestockTransfer, testOdoo } from './odoo.js';
+import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct } from '../public/logic.js';
+import { odooReady, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -98,6 +98,7 @@ async function route3(req, env, ctx, url, p, m, body, db) {
     const me = url.__person;
     if (me?.email) ctx.waitUntil(sendEmail(env, [me.email], `[Fair vans] Your copy: ${r.title}`, r.text + '\n\nThis is a copy of the report you sent.'));
     if (r.replace.length) ctx.waitUntil(notifyReplacement(env, r.replace, body.by));
+    if (r.used.length) ctx.waitUntil(bookUsed(env, body.vanId, body.fairId, r.used, body.by));
     return json({ ok: true, id: r.id });
   }
   if (p === '/api/kit' && m === 'POST') {
@@ -138,6 +139,13 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   }
   if (p === '/api/stockcheck' && m === 'POST') return json(await postStockCheck(db, body));
 
+  if (p === '/api/items/auto' && m === 'PUT') {
+    const it = await db.prepare('SELECT odoo_products FROM items WHERE id = ?').bind(body.id).first();
+    if (!it) throw new Error('Unknown item');
+    if (body.auto_order && !hasOdooProduct({ odoo_products: safeJSON(it.odoo_products, {}) })) throw new Error('Link an Odoo product to this item first (Packing list → item)');
+    await db.prepare('UPDATE items SET auto_order = ? WHERE id = ?').bind(body.auto_order ? 1 : 0, body.id).run();
+    return json({ ok: true });
+  }
   if (p === '/api/items' && m === 'PUT') return json(await upsert(db, 'items', ITEM_COLS, normItem(body)));
   if (p === '/api/fairs' && m === 'PUT') return json(await upsert(db, 'fairs', FAIR_COLS, normFair(body)));
   if (p === '/api/locations' && m === 'PUT') return json(await upsert(db, 'locations', LOC_COLS, body));
@@ -343,6 +351,7 @@ async function postReport(db, b) {
   const fair = fairId ? await db.prepare('SELECT name FROM fairs WHERE id = ?').bind(fairId).first() : null;
   const stmts = [];
   const shortList = [];
+  const used = [];
   for (const l of lines) {
     const it = items[l.itemId];
     if (!it || l.ok === undefined && (l.qty === undefined || l.qty === '')) continue;
@@ -352,6 +361,8 @@ async function postReport(db, b) {
     if (l.qty !== undefined && l.qty !== null && l.qty !== '') after = Number(l.qty);
     else if (l.ok === false) after = 0;               // below minimum: treat as empty, top up to minimum
     else after = Math.max(before, min);               // minimum available
+    // Explicit counts that went down = used or given away at the fair → booked out of the van in Odoo
+    if (l.qty !== undefined && l.qty !== null && l.qty !== '' && after < before) used.push({ itemId: l.itemId, lang: l.lang || '', qty: before - after });
     if (l.ok === false || (min && after < min)) shortList.push(`${it.name}${l.lang ? ' ' + l.lang : ''}`);
     if (after !== before) {
       stmts.push(setStmt(db, vanId, l.itemId, l.lang, after));
@@ -379,7 +390,7 @@ async function postReport(db, b) {
     .bind(clientTime(AT), vanId, fairId || null, by || null, JSON.stringify(lines), JSON.stringify(kit), note || null));
   stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'report', ?, ?, ?)").bind(now(), title, text, vanId));
   const res = await db.batch(stmts);
-  return { id: res[res.length - 2]?.meta?.last_row_id, title, text, replace };
+  return { id: res[res.length - 2]?.meta?.last_row_id, title, text, replace, used };
 }
 
 // ------------------------------------------------------------------ admin helpers
@@ -570,6 +581,7 @@ async function notifyReplacement(env, list, by) {
         `${it?.name || r.itemId} was marked ${r.status.toUpperCase()} in ${van?.name} by ${by || 'someone'}.`,
         f ? `Next fair: ${f.name}, ${f.start_date} (in ${daysBetween(todayISO(), f.start_date)} days).` : 'No fair planned for this van.',
         it?.contact ? `Responsible: ${it.contact}.` : null,
+        it?.auto_order ? 'An order from BrainLog is prepared in the app: confirm the delivery address under Restocks.' : null,
         r.note ? `Note: ${r.note}` : null,
       ].filter(Boolean).join('\n');
       await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.vanId).run();
@@ -684,8 +696,9 @@ async function restockAction(env, id, action, b, who) {
       .bind(res.pickingId, res.name, res.partnerId, now(), id).run();
     await createShipment(db, { from: 'brainlog', to: r.van_id, lines: lines.map((l) => ({ itemId: l.itemId, lang: l.lang, qty: l.qty })),
       eta: restock.needed_by, note: `${res.name} · deliver to ${[a.street, a.city].filter(Boolean).join(', ')}`, restockId: id, by });
-    const title = `Restock in Odoo: ${res.name} for ${van.name}`;
-    const text = `Draft transfer ${res.name} created (BrainLog → ${van.name}). Please check and confirm it in Odoo.\nDeliver to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}\nNeeded by: ${restock.needed_by || 'asap'}\nAddress confirmed by ${by}.`;
+    const todo = res.state !== 'draft';
+    const title = `${todo ? 'Sent to BrainLog' : 'Draft in Odoo'}: ${res.name} for ${van.name}`;
+    const text = `${todo ? `Transfer ${res.name} (Send to fair van, BrainLog → ${van.name}) is marked To Do: BrainLog/Spacefill will pick it. Scheduled ${res.scheduled}.` : `Draft transfer ${res.name} created (BrainLog → ${van.name}). Click Mark as To Do in Odoo, a draft is not sent.`}\nDeliver to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}\nNeeded by: ${restock.needed_by || 'asap'}\nAddress confirmed by ${by}.`;
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.van_id).run();
     await sendEmail(env, await emailsFor(db, st.settings.restock_notify), `[Fair vans] ${title}`, text);
     return { ok: true, odoo: res };
@@ -715,7 +728,7 @@ async function authPerson(env, req) {
 function permission(who, p, m, b) {
   const map = [
     [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
-    [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
+    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
     [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
     [/^\/api\/shipments\/\d+\//, 'shipment_action'], [/^\/api\/shipments$/, 'shipment'], [/^\/api\/addresses/, 'addresses'],
@@ -753,7 +766,42 @@ async function arriveShipment(db, sh, b) {
     if (toTracked) stmts.push(deltaStmt(db, sh.to_id, l.itemId, l.lang, q));
     stmts.push(movStmt(db, { at: b.at, type: 'received', item_id: l.itemId, lang: l.lang, qty: q, from_id: sh.from_id, to_id: sh.to_id, person: b.by, note: `Shipment #${sh.id}${sh.note ? ' · ' + sh.note : ''}` }));
   }
+  if ((await locKind(db, sh.to_id)) === 'van') {
+    for (const l of lines) {
+      if (!(Number(l.qty) > 0)) continue;
+      const it = await db.prepare('SELECT type FROM items WHERE id = ?').bind(l.itemId).first();
+      if (it?.type === 'kit') stmts.push(db.prepare(`INSERT INTO van_kit (van_id, item_id, status, updated_at, updated_by) VALUES (?, ?, 'packed', ?, ?)
+        ON CONFLICT(van_id, item_id) DO UPDATE SET status = 'packed', updated_at = excluded.updated_at, updated_by = excluded.updated_by`).bind(sh.to_id, l.itemId, now(), b.by || null));
+    }
+  }
   if (sh.restock_id) stmts.push(db.prepare("UPDATE restocks SET status = 'delivered', updated_at = ? WHERE id = ? AND status = 'sent'").bind(now(), sh.restock_id));
   await db.batch(stmts);
   return { ok: true };
+}
+
+// After-fair report: what was used or given away leaves the van location in Odoo
+async function bookUsed(env, vanId, fairId, used, by) {
+  const db = env.DB;
+  try {
+    const st = indexState(await loadState(db, env));
+    const van = st.loc[vanId], fair = st.fair[fairId];
+    const lines = used.map((u) => {
+      const it = st.item[u.itemId];
+      if (!it || !hasOdooProduct(it)) return null;
+      const pid = it.odoo_products[u.lang] ?? it.odoo_products[''];
+      const q = Math.floor(u.qty * (Number(it.odoo_factor) || 1) + 1e-9);   // whole Odoo units only (6-packs, dozens)
+      return pid && q > 0 ? { odooProductId: Number(pid), odooQty: q, label: `${q} ${it.odoo_unit || 'units'} ${it.name}${u.lang ? ' ' + u.lang : ''}` } : null;
+    }).filter(Boolean);
+    if (!lines.length) return;
+    if (!odooReady(env)) return;
+    const res = await bookUsedAtFair(env, { van, fair, lines, settings: st.settings, by });
+    if (res.skipped) return;
+    const title = `Used at ${fair?.name || 'fair'}: ${res.name} ${res.done ? 'booked out of' : 'waiting to validate for'} ${van.name}`;
+    const text = `${lines.map((l) => '• ' + l.label).join('\n')}\n${res.done ? 'Booked out of the van location in Odoo.' : 'Created in Odoo as To Do: please validate it there.'}`;
+    await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, vanId).run();
+    if (!res.done) await sendEmail(env, await emailsFor(db, st.settings.restock_notify), `[Fair vans] ${title}`, text);
+  } catch (e) {
+    console.error('used at fair', e);
+    await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), 'Could not book used material in Odoo', e.message, vanId).run();
+  }
 }

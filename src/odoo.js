@@ -1,3 +1,4 @@
+import { scheduledFor } from '../public/logic.js';
 // Odoo JSON-RPC client (works with Odoo Online API keys) and the restock transfer.
 // Secrets: ODOO_URL, ODOO_DB, ODOO_LOGIN, ODOO_API_KEY.
 
@@ -28,32 +29,42 @@ export async function odoo(env, model, method, args, kwargs = {}) {
 
 const COUNTRY = { UK: 'GB' };
 
-// Creates a delivery address partner and a DRAFT transfer BrainLog → van location. Julia confirms it in Odoo.
+// The delivery contact Spacefill sees. Named "Ahooga <van> – <fair>" as agreed with Mass; reused when the
+// same name and address already exist, so Odoo doesn't fill up with duplicates.
+async function deliveryContact(env, { van, fair, a, settings, note }) {
+  const parent = Number(settings.odoo_parent_partner_id) || false;
+  const name = `Ahooga ${van.name}${fair ? ' – ' + fair.name : ''}`;
+  const code = COUNTRY[a.country] || a.country;
+  const [country] = await odoo(env, 'res.country', 'search_read', [[['code', '=', code]]], { fields: ['id'], limit: 1 });
+  const found = await odoo(env, 'res.partner', 'search', [[['name', '=', name], ['street', '=', a.street], ['zip', '=', a.zip]]], { limit: 1 });
+  const vals = { street2: a.name || false, city: a.city, country_id: country?.id || false, phone: a.phone || false };
+  if (found?.length) { await odoo(env, 'res.partner', 'write', [[found[0]], vals]); return found[0]; }
+  return odoo(env, 'res.partner', 'create', [{
+    name, type: parent ? 'delivery' : 'contact', parent_id: parent, street: a.street, zip: a.zip, ...vals, comment: note,
+  }]);
+}
+
+async function productInfo(env, lines) {
+  const products = await odoo(env, 'product.product', 'read', [[...new Set(lines.map((l) => Number(l.odooProductId)))]], { fields: ['display_name', 'uom_id'] });
+  return Object.fromEntries(products.map((p) => [p.id, p]));
+}
+
+// BrainLog → van with the operation "Send to fair van" (only outgoing BrainLog operations reach Spacefill).
+// Marked as To Do straight away (setting odoo_auto_confirm), because a draft is never sent to the warehouse.
 export async function createRestockTransfer(env, { restock, van, fair, settings }) {
   const src = Number(settings.odoo_source_location_id);
   const type = Number(settings.odoo_picking_type_id);
   const dest = Number(van.odoo_location_id);
-  const parent = Number(settings.odoo_parent_partner_id) || false;
-  if (!type) throw new Error('Set the Odoo operation type in Admin → Settings');
+  if (!type) throw new Error('Set the Odoo operation type (BrainLog: Send to fair van) in Admin → Settings');
   if (!src) throw new Error('Set the Odoo source location (BrainLog stock) in Admin → Settings');
-  if (!dest) throw new Error(`Set the Odoo location for ${van.name} in Admin → Vans & holders`);
+  if (!dest) throw new Error(`${van.name} has no Odoo location yet: set it in Admin → Vans & holders`);
   const lines = restock.lines.filter((l) => l.odooProductId && Number(l.odooQty) > 0);
   if (!lines.length) throw new Error('No lines with an Odoo product and quantity');
   const a = restock.address;
-
-  const code = COUNTRY[a.country] || a.country;
-  const [country] = await odoo(env, 'res.country', 'search_read', [[['code', '=', code]]], { fields: ['id'], limit: 1 });
-  const partnerId = await odoo(env, 'res.partner', 'create', [{
-    name: a.name || `${van.name}${fair ? ' @ ' + fair.name : ''}`,
-    type: parent ? 'delivery' : 'contact',
-    parent_id: parent,
-    street: a.street, zip: a.zip, city: a.city, country_id: country?.id || false,
-    phone: a.phone || false,
-    comment: `Fair vans restock #${restock.id}`,
-  }]);
-
-  const products = await odoo(env, 'product.product', 'read', [lines.map((l) => Number(l.odooProductId))], { fields: ['display_name', 'uom_id'] });
-  const byId = Object.fromEntries(products.map((p) => [p.id, p]));
+  const partnerId = await deliveryContact(env, { van, fair, a, settings, note: `Fair vans restock #${restock.id}` });
+  const byId = await productInfo(env, lines);
+  const arrive = restock.needed_by || new Date().toISOString().slice(0, 10);
+  const scheduled = scheduledFor(arrive, settings.odoo_prep_days ?? 3);
   const origin = `Fair vans #${restock.id} · ${van.name}${fair ? ' · ' + fair.name : ''}`;
   const pickingId = await odoo(env, 'stock.picking', 'create', [{
     picking_type_id: type,
@@ -61,8 +72,10 @@ export async function createRestockTransfer(env, { restock, van, fair, settings 
     location_dest_id: dest,
     partner_id: partnerId,
     origin,
-    scheduled_date: `${restock.needed_by || new Date().toISOString().slice(0, 10)} 08:00:00`,
-    note: [`Deliver to ${van.name}${fair ? ` for ${fair.name}` : ''}.`, `Address confirmed by ${restock.confirmed_by} in the Fair vans app.`, a.note || ''].filter(Boolean).join(' '),
+    scheduled_date: `${scheduled} 08:00:00`,
+    date_deadline: `${arrive} 08:00:00`,
+    note: [`Must arrive by ${arrive}${fair ? ` for ${fair.name}` : ''}.`, a.phone ? `On-site phone: ${a.phone}.` : '', a.note || '',
+      `Address confirmed by ${restock.confirmed_by} in the Fair vans app.`].filter(Boolean).join(' '),
     move_ids: lines.map((l) => [0, 0, {
       name: byId[l.odooProductId]?.display_name || origin,
       product_id: Number(l.odooProductId),
@@ -72,8 +85,46 @@ export async function createRestockTransfer(env, { restock, van, fair, settings 
       location_dest_id: dest,
     }]),
   }]);
-  const [pick] = await odoo(env, 'stock.picking', 'read', [[pickingId]], { fields: ['name'] });
-  return { pickingId, name: pick?.name || `#${pickingId}`, partnerId };
+  let state = 'draft';
+  if (String(settings.odoo_auto_confirm ?? '1') !== '0') {
+    await odoo(env, 'stock.picking', 'action_confirm', [[pickingId]]);
+    state = 'todo';
+  }
+  const [pick] = await odoo(env, 'stock.picking', 'read', [[pickingId]], { fields: ['name', 'state'] });
+  return { pickingId, name: pick?.name || `#${pickingId}`, partnerId, state: pick?.state || state, scheduled };
+}
+
+// Material used up at a fair (beer, tote bags…): out of the van location in Odoo, never through an invoice.
+// Needs settings odoo_used_picking_type_id and odoo_used_location_id. Tries to validate; if Odoo asks for
+// a manual step, the transfer stays To Do and the result says so.
+export async function bookUsedAtFair(env, { van, fair, lines, settings, by }) {
+  const type = Number(settings.odoo_used_picking_type_id);
+  const dest = Number(settings.odoo_used_location_id);
+  const src = Number(van.odoo_location_id);
+  if (!type || !dest) return { skipped: 'Odoo operation for "used at fair" is not set in Admin → Settings' };
+  if (!src) return { skipped: `${van.name} has no Odoo location` };
+  const ls = lines.filter((l) => l.odooProductId && Number(l.odooQty) > 0);
+  if (!ls.length) return { skipped: 'nothing with an Odoo product' };
+  const byId = await productInfo(env, ls);
+  const origin = `Fair vans · used at ${fair?.name || 'fair'} · ${van.name}`;
+  const pickingId = await odoo(env, 'stock.picking', 'create', [{
+    picking_type_id: type, location_id: src, location_dest_id: dest, origin,
+    note: `Used or given away at ${fair?.name || 'a fair'}, from the after-fair report by ${by || 'the van team'}.`,
+    move_ids: ls.map((l) => [0, 0, {
+      name: byId[l.odooProductId]?.display_name || origin, product_id: Number(l.odooProductId), product_uom_qty: Number(l.odooQty),
+      product_uom: byId[l.odooProductId]?.uom_id?.[0], location_id: src, location_dest_id: dest,
+    }]),
+  }]);
+  await odoo(env, 'stock.picking', 'action_confirm', [[pickingId]]);
+  let done = false;
+  try {
+    const moves = await odoo(env, 'stock.move', 'search_read', [[['picking_id', '=', pickingId]]], { fields: ['id', 'product_uom_qty'] });
+    for (const m of moves) await odoo(env, 'stock.move', 'write', [[m.id], { quantity: m.product_uom_qty, picked: true }]);
+    const res = await odoo(env, 'stock.picking', 'button_validate', [[pickingId]]);
+    done = res === true;
+  } catch (e) { console.error('validate used', e); }
+  const [pick] = await odoo(env, 'stock.picking', 'read', [[pickingId]], { fields: ['name', 'state'] });
+  return { pickingId, name: pick?.name || `#${pickingId}`, done: done || pick?.state === 'done' };
 }
 
 // Admin → Settings → Test Odoo: checks login and reads the configured records
@@ -90,6 +141,8 @@ export async function testOdoo(env, settings, vans, productIds) {
   };
   await check('Source location', 'stock.location', settings.odoo_source_location_id, 'complete_name');
   await check('Operation type', 'stock.picking.type', settings.odoo_picking_type_id);
+  if (settings.odoo_used_picking_type_id) await check('Used at fair: operation', 'stock.picking.type', settings.odoo_used_picking_type_id);
+  if (settings.odoo_used_location_id) await check('Used at fair: location', 'stock.location', settings.odoo_used_location_id, 'complete_name');
   if (settings.odoo_parent_partner_id) await check('Parent contact', 'res.partner', settings.odoo_parent_partner_id);
   for (const v of vans) await check(v.name, 'stock.location', v.odoo_location_id, 'complete_name');
   for (const [label, id] of productIds) await check(label, 'product.product', id);

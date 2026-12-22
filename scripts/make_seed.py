@@ -41,8 +41,8 @@ locations = [
     dict(id="julia", name="Julia (buffer)", kind="holder", country="BE", sort=4),
     dict(id="mark", name="Mark (UK)", kind="holder", country="UK", sort=5),
     dict(id="brussels", name="Brussels office", kind="destination", country="BE", sort=6),
-    dict(id="big-de", name="Big Van DE", kind="van", country="DE", home_holder_id="daniel", payload_kg=950, bikes=0, sort=10),
-    dict(id="small-be", name="Small Van BE", kind="van", country="BE", home_holder_id="kara", payload_kg=None, bikes=0, sort=11),
+    dict(id="big-de", name="Big Van DE", kind="van", country="DE", home_holder_id="daniel", payload_kg=950, bikes=0, sort=10, odoo_location_id=217),  # Not for Sale/MAN TGE Van (2-KFE-920)
+    dict(id="small-be", name="Small Van BE", kind="van", country="BE", home_holder_id="kara", payload_kg=None, bikes=0, sort=11, odoo_location_id=176),  # Not for Sale/Pink van (2-HUA-742)
     dict(id="uk", name="New Van UK", kind="van", country="UK", home_holder_id="mark", payload_kg=None, bikes=0, sort=12),
 ]
 
@@ -62,11 +62,11 @@ I = []
 
 
 def item(id, name, cat, typ, contact, min_default=None, by_lang=False, unit="pcs", box=None,
-         overrides=None, usage=None, weight=0, tracked=True, note=None, odoo=None, factor=1, pack=1, odoo_unit=None):
+         overrides=None, usage=None, weight=0, tracked=True, note=None, odoo=None, factor=1, pack=1, odoo_unit=None, auto=None):
     I.append(dict(id=id, name=name, category=cat, type=typ, contact=contact, by_language=by_lang,
                   unit=unit, box_size=box, min_default=min_default,
                   min_overrides=json.dumps(overrides or {}), usage_per_fair=usage,
-                  weight_kg=weight, tracked=tracked, note=note, auto_order=bool(odoo),
+                  weight_kg=weight, tracked=tracked, note=note, auto_order=bool(odoo) if auto is None else auto,
                   odoo_products=json.dumps(odoo or {}), odoo_factor=factor, odoo_pack=pack, odoo_unit=odoo_unit,
                   sort=len(I) + 1))
 
@@ -80,11 +80,13 @@ item("spare-batteries", "Ahooga MAX spare batteries with keys", B, "kit", D, 3, 
      note="Keys stored in Ahooga TravelBag")
 item("chargers", "Chargers", B, "kit", D, 3, weight=0.8)
 # Accessories: Julia orders these one by one, so one line each
-item("acc-carrying-handle", "Carrying handle", B, "kit", "Julia", 1, weight=0.3)
-item("acc-kickstand", "Hebie kickstand", B, "kit", "Julia", 1, weight=0.6)
-item("acc-extender-battery", "Extender battery", B, "kit", "Julia", 1, weight=2.5)
-item("acc-rear-rack", "Rear rack", B, "kit", "Julia", 1, weight=1)
-item("acc-transport-bag", "Transport bag", B, "kit", "Julia", 1, weight=1.5)
+item("acc-carrying-handle", "Carrying handle", B, "kit", "Julia", 1, weight=0.3, odoo={"": 6472}, odoo_unit="units", auto=False)
+item("acc-kickstand", "Hebie kickstand", B, "kit", "Julia", 1, weight=0.6, odoo={"": 7719}, odoo_unit="units", auto=False)
+item("acc-extender-battery", "Extender battery", B, "kit", "Julia", 1, weight=2.5, odoo={"": 7149}, odoo_unit="units", auto=False)
+item("acc-rear-rack", "Rear rack", B, "kit", "Julia", 1, weight=1, odoo={"": 6368}, odoo_unit="units", auto=False)
+item("acc-front-rack-adapter", "Front rack adapter MY27", B, "kit", "Julia", 0, overrides={"big-de": 3}, weight=0.3,
+     odoo={"": 7493}, odoo_unit="units", auto=False)
+item("acc-transport-bag", "Transport bag", B, "kit", "Julia", 1, weight=1.5, odoo={"": 3737}, odoo_unit="units", auto=False)
 item("vincita-bag", "Vincita bag", B, "kit", "Julia", 1, weight=2)
 item("transport-boxes", "Transport boxes", B, "kit", "Julia", 1, overrides={"big-de": 2}, weight=6,
      note="Big Van DE needs 2")
@@ -103,7 +105,7 @@ item("extension-cables", "Extension cables and adapter", M, "kit", D, 1, weight=
 item("pos", "Custom colour POS", M, "kit", "Mass", 1, weight=5)
 item("table", "Table/desk", M, "kit", A, 1, weight=15)
 item("rollups", "Roll-ups", M, "kit", "Julia", 3, weight=4, note="Max 3 per van")
-item("rollups-testsieger", "Roll-ups Testsieger", M, "kit", "Julia", 0, overrides={"big-de": 2}, weight=4)
+item("rollups-testsieger", "Roll-ups Testsieger", M, "kit", "Julia", 0, overrides={"big-de": 2}, weight=4, odoo={"": 7752}, odoo_unit="units", auto=False)
 item("light-boxes", "Light boxes (2 m x 2.5 m, double-sided)", M, "kit", A, 1, overrides={"big-de": 3, "small-be": 2},
      weight=10, note="Big Van: 3 (visuals 1 and 3 doubled). Small Van: 2")
 item("brochure-stands", "Brochure stands", M, "kit", A, 1, weight=5)
@@ -221,7 +223,8 @@ addresses = [
 settings = [dict(key=k, value=v) for k, v in {
     "horizon_days": "30", "urgent_days": "7", "stock_check_days": "14", "bike_weight_kg": "20",
     "weight_warn_pct": "90", "weekly_digest": "1",
-    "odoo_source_location_id": "60", "odoo_picking_type_id": "", "odoo_parent_partner_id": "",
+    "odoo_source_location_id": "60", "odoo_picking_type_id": "365",  # BrainLog: Send to fair van
+    "odoo_auto_confirm": "1", "odoo_prep_days": "3", "odoo_used_picking_type_id": "", "odoo_used_location_id": "", "odoo_parent_partner_id": "",
     "replacement_notify": "julia", "restock_notify": "julia",
     "closures": json.dumps([{"from": "2026-12-25", "to": "2027-01-03", "label": "Ahooga closed"}]),
 }.items()]

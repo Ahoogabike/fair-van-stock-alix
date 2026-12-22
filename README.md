@@ -67,27 +67,26 @@ When kit is marked **broken** or **missing** (van checklist or after-fair report
 
 ## Restocks from BrainLog (Odoo)
 
-Brochures (EN/DE/FR/NL), beers, tote bags, holographic stickers and sticker sheets are ordered automatically:
+Fair material is never sold to anyone: it goes out as a **stock transfer** from BrainLog to the van, so it stays Ahooga's and Odoo knows it is in the van (Mass, Dec 2026). No sales orders.
 
-1. A van is short for its next fair and its home garage can't cover it → a **restock request** appears straight away (one per van), sized to one fair's use. The van's rep and Julia are notified.
-2. The rep (or Julia) opens it, checks quantities in Odoo units, and **confirms the delivery address every time** (fair venue, garage, last used or typed), ticking that the van will be there.
-3. The app creates a **draft transfer** in Odoo: `Brain/Stock` → the van's Odoo location, with the address as delivery contact and origin `Fair vans #id`. Julia checks and confirms it in Odoo.
-4. When it arrives, **Mark delivered** adds it to the van in the app.
+**Which items.** Every item with an Odoo product can be switched to **Auto-order**: in the Packing list (Alix) and at the bottom of Low stock (Julia). Consumables are ordered when a van is below its minimum for its next fair (× the fair's material multiplier) and its home garage can't cover it. Kit is ordered when it is marked **missing** or **broken** in the van.
+
+1. A **restock request** appears straight away (one per van), and the van responsible (also the one set on that fair) and Julia are notified.
+2. They open it, check quantities in Odoo units, and **confirm the delivery address every time** (fair venue, hotel, garage, address book, or typed), with an on-site phone. Spacefill only sees this address.
+3. The app creates a transfer with the operation **BrainLog: Send to fair van** (id 365, `Brain/Stock` → the van's location), delivery contact **"Ahooga <van> – <fair>"** (reused if the same name and address exist), scheduled date = arrival date minus 3 working days (arrival on a weekend counts from the Friday before), deadline = arrival. It is then **marked as To Do**, because a draft is never sent to BrainLog.
+4. It shows under **On the way**; the receiver taps **Arrived**, which adds it to the van and marks kit as packed.
+
+**Used at a fair.** In the after-fair report, counts that went down (beer, tote bags…) leave the van location in Odoo with a separate operation, never through an invoice. Set its operation type and destination in Admin → Settings (empty = off). Whole Odoo units only (6-packs, dozens).
 
 If Odoo refuses (missing setup, product, etc.) the request turns red, Julia is alerted, and it can be fixed and retried.
 
-### Odoo setup (once)
+### Odoo setup
 
-1. **Van locations.** In Odoo, create one internal location per van (e.g. `Fair vans/Big Van DE`, `Fair vans/Small Van BE`, `Fair vans/New Van UK`). Put each id in Admin → Vans & holders.
-2. **Operation type.** In the BrainLog warehouse, create an operation type "Send to fair van" (type: internal or delivery, source `Brain/Stock`, sequence e.g. `BRFAIR`). Put its id in Admin → Settings.
-3. **Odoo user + API key.** Preferably a dedicated user with Inventory rights. Odoo → My profile → Account security → New API key. Then:
-   ```bash
-   npx wrangler secret put ODOO_URL       # https://ahooga.odoo.com
-   npx wrangler secret put ODOO_DB        # database name
-   npx wrangler secret put ODOO_LOGIN     # the user's login email
-   npx wrangler secret put ODOO_API_KEY
-   ```
-4. Admin → Settings → **Test Odoo** checks the login, locations, operation type and every mapped product.
+1. **Van locations** (set in the seed, editable in Admin → Vans & holders): Big Van DE = `Not for Sale/MAN TGE Van (2-KFE-920)` (217), Small Van BE = `Not for Sale/Pink van (2-HUA-742)` (176). The UK van has no location yet, so it gets no auto-orders until one exists.
+2. **Operation type**: `Send to fair van` (365) in the BrainLog warehouse. Already set in Admin → Settings. Only outgoing BrainLog operations reach Spacefill: don't change it to an internal one.
+3. **Used at fair**: ask Mass which operation and destination location to use, then fill them in Admin → Settings.
+4. **Odoo user + API key.** Preferably a dedicated user with Inventory rights. Odoo → My profile → Account security → New API key. Put `ODOO_URL`, `ODOO_DB`, `ODOO_LOGIN`, `ODOO_API_KEY` in GitHub secrets (copied to the Worker on deploy).
+5. Admin → Settings → **Test Odoo** checks the login, locations, operation types and every mapped product.
 
 Product mapping and unit conversion are per item (Admin → Items → Odoo restock). Seeded values: brochures count in boxes in the app and in **dozens** in Odoo (1 box of 100 = 8.33 dozens), beers per can in the app and per **6-pack** in Odoo.
 
