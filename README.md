@@ -37,8 +37,10 @@ Uses `.github/workflows/deploy.yml`. No Cloudflare GitHub app needed.
 1. Cloudflare dashboard → My Profile → API Tokens → Create Token → template **Edit Cloudflare Workers** → add permission **Account · D1 · Edit** → create, copy the token.
 2. Cloudflare dashboard → Workers & Pages → copy your **Account ID** (right-hand column).
 3. GitHub repo → Settings → Secrets and variables → Actions → New repository secret: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-4. Make sure `database_id` in `wrangler.toml` is your real D1 id (not the placeholder) and pushed.
+4. Same place: `ADMIN_KEY` (long random text, 30+ characters). Optional: `RESEND_API_KEY`, `ODOO_URL`, `ODOO_DB`, `ODOO_LOGIN`, `ODOO_API_KEY`. They are copied to the Worker on every deploy.
 5. Push to `main`, or GitHub → Actions → Deploy → Run workflow.
+
+The workflow finds the D1 database `ahooga-fair-vans` by name (creates it the first time), loads the tables and starting data when it is empty, and never touches a database that already has data. No `database_id` to copy. Ticking **RESET** when running it by hand wipes and reloads everything.
 
 ### Alternative: Cloudflare Workers Builds
 
