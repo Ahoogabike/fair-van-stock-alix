@@ -238,7 +238,10 @@ function h(tag, props, ...kids) {
 const LOGO_PATHS = '<path d="M83.801 26.4094H84.0328C81.7726 26.4094 79.8602 24.5479 79.8602 22.2211C79.8602 19.9525 81.7147 18.0328 84.0328 18.0328H83.801C86.0612 18.0328 87.9737 19.8943 87.9737 22.2211C87.9157 24.5479 86.0612 26.4094 83.801 26.4094ZM83.9169 14.4263C79.6283 14.4263 76.1511 17.9165 76.1511 22.2211C76.1511 26.5257 79.6283 30.0159 83.9169 30.0159C88.2055 30.0159 91.6827 26.5257 91.6827 22.2211C91.6827 17.9165 88.2055 14.4263 83.9169 14.4263Z"/><path d="M60.2717 26.4094H60.5035C58.2433 26.4094 56.3309 24.5479 56.3309 22.2211C56.3309 19.9525 58.1854 18.0328 60.5035 18.0328H60.2717C62.5319 18.0328 64.4444 19.8943 64.4444 22.2211C64.3864 24.5479 62.5319 26.4094 60.2717 26.4094ZM60.3876 14.4263C56.099 14.4263 52.6218 17.9165 52.6218 22.2211C52.6218 26.5257 56.099 30.0159 60.3876 30.0159C64.6762 30.0159 68.1534 26.5257 68.1534 22.2211C68.1534 17.9165 64.6762 14.4263 60.3876 14.4263Z"/><path d="M6.72262 23.4427H12.9816L10.6055 18.091H9.15667L6.72262 23.4427ZM12.8657 14.4263L19.8201 30.0741H15.8793L14.2566 26.4094H5.38969L3.76699 30.0741H0L6.89648 14.4263H12.8657Z"/><path d="M131.903 23.4427H138.162L135.785 18.091H134.337L131.903 23.4427ZM138.046 14.4263L145 30.0741H141.059L139.437 26.4094H130.57L128.947 30.0741H125.18L132.076 14.4263H138.046Z"/><path d="M31.7585 14.4263V20.7087H40.6254V14.4263H44.5662V30.0741H40.6254V23.4427H31.7585V30.0741H27.8176V14.4263H31.7585Z"/><path d="M112.836 23.4428C113.183 23.9082 113.241 24.4899 112.952 24.9552C112.372 25.886 110.981 26.3513 108.779 26.3513H107.91H107.562C105.244 26.3513 103.389 24.4899 103.389 22.1631C103.389 19.8362 105.244 17.9748 107.562 17.9748H109.416C111.155 17.9748 112.662 19.08 113.299 20.5925H117.182C116.487 16.9859 113.357 14.3101 109.532 14.3101H107.62C103.389 14.3101 99.7961 17.6258 99.6802 21.814C99.5064 26.235 103.042 29.8997 107.446 29.8997H107.794H108.141C110.228 29.8997 112.024 29.2598 113.241 28.0383H113.995V29.7252H117.182V23.3265H112.836V23.4428Z"/><path d="M80.3237 8.26019L72.1523 0L63.9229 8.26019L66.7046 11.0524L72.1523 5.58435L77.542 11.0524L80.3237 8.26019Z"/>';
 const logo = (cls = 'logo') => { const t = document.createElement('template'); t.innerHTML = `<svg class="${cls}" viewBox="0 0 145 31" fill="currentColor" role="img" aria-label="Ahooga">${LOGO_PATHS}</svg>`; return t.content.firstChild; };
 // Photos from ahooga.bike (lifestyle only, no product shots)
-const PHOTO = (f, w = 1200) => `https://ahooga.bike/cdn/shop/files/${f}?width=${w}`;
+const PHOTO = (f, w = 1200) => (f.startsWith('img/') ? f : `https://ahooga.bike/cdn/shop/files/${f}?width=${w}`);
+// The wrapped vans (photos from Viaprintix). A van without a photo shows the plain navy card.
+const VAN_PHOTO = { 'big-de': 'img/van-big-de.jpg', 'small-be': 'img/van-small-be.jpg' };
+const vanPhoto = (id) => VAN_PHOTO[id] || null;
 const PHOTOS = { ride: 'Copy_of_000044.jpg', trip: 'ZegerDoxAhooga-21.png', frame: 'Ahooga_final_4K02580178.mp4.14_20_07_46.Still002_2.png', city: '19122025-DSCF8213_Large_3db6ac0f-4dff-42ac-b079-289e81d3debf.jpg' };
 const ICONS = {
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
@@ -440,7 +443,7 @@ const ROLE_LABEL = { rep: 'Van responsible', ops: 'Sales ops', admin: 'Admin' };
 function brandBlock() { return h('div', { class: 'brand' }, logo(), h('small', null, 'Fair vans')); }
 
 function noLinkView() {
-  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(PHOTOS.ride, 1600)}")` }, brandBlock(),
+  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(VAN_PHOTO['big-de'])}")` }, brandBlock(),
     h('h1', null, 'Open your personal link'),
     h('p', { class: 'muted' }, 'This app opens from the link Alix sent you. Tap it on this phone and you stay logged in.'),
     h('p', { class: 'muted' }, 'Lost it, or it stopped working? Ask Alix for a new one.'));
@@ -449,7 +452,7 @@ function noLinkView() {
 // Preview only: open the app as any person, to compare what each role sees
 function pickerView() {
   if (!PEOPLE) return h('div', { class: 'picker' }, brandBlock(), h('h1', null, 'Loading…'));
-  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(PHOTOS.ride, 1600)}")` }, brandBlock(),
+  return h('div', { class: 'picker photo', style: `--photo:url("${PHOTO(VAN_PHOTO['big-de'])}")` }, brandBlock(),
     h('h1', null, 'Open as…'),
     h('p', { class: 'muted' }, 'Preview: in the real app each person opens their own link and lands straight in their view.'),
     h('div', { class: 'people' }, PEOPLE.map((p) => h('button', { onclick: async () => {
@@ -466,7 +469,7 @@ function homeView() {
   const ownVans = vans.filter((v) => isMine(v.id)), otherVans = vans.filter((v) => !isMine(v.id));
   const coming = incoming();
   return h('div', null,
-    hero(`Hi ${p.name}`, ownVans.length ? `${ownVans.map((v) => v.name).join(' & ')}` : 'Fair vans', PHOTOS.ride),
+    hero(`Hi ${p.name}`, ownVans.length ? `${ownVans.map((v) => v.name).join(' & ')}` : 'Fair vans', vanPhoto(ownVans[0]?.id) || VAN_PHOTO['big-de']),
     installHint(),
     closureBanner(),
     myRestocks().map(restockCard),
@@ -604,6 +607,7 @@ function vanView(arg) {
   return h('div', null,
     h('nav', { class: 'tabs', 'aria-label': 'Vans' }, S.vans.map((v) => h('button', { class: v.id === vanId ? 'on' : '', 'aria-current': v.id === vanId ? 'page' : null, onclick: () => go(`#/van/${v.id}`) }, v.name))),
     h('div', { class: 'card dark' },
+      vanPhoto(vanId) ? h('img', { class: 'vanphoto', src: vanPhoto(vanId), alt: `${van.name}, wrapped in Ahooga colours`, loading: 'lazy' }) : null,
       h('div', { class: 'small', style: 'color:#b9b9b5' }, `Home: ${locName(van.home_holder_id)}`),
       h('h1', { style: 'margin:4px 0 8px' }, van.name),
       vanGauge(vanId, { dark: true, big: true }),
