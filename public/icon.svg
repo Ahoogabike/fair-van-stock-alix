@@ -1,1 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#002159"/><g transform="translate(85 128) scale(8.5)" fill="#fff"><path d="M83.801 26.4094H84.0328C81.7726 26.4094 79.8602 24.5479 79.8602 22.2211C79.8602 19.9525 81.7147 18.0328 84.0328 18.0328H83.801C86.0612 18.0328 87.9737 19.8943 87.9737 22.2211C87.9157 24.5479 86.0612 26.4094 83.801 26.4094ZM83.9169 14.4263C79.6283 14.4263 76.1511 17.9165 76.1511 22.2211C76.1511 26.5257 79.6283 30.0159 83.9169 30.0159C88.2055 30.0159 91.6827 26.5257 91.6827 22.2211C91.6827 17.9165 88.2055 14.4263 83.9169 14.4263Z" transform="translate(-52 0)"/><path d="M60.2717 26.4094H60.5035C58.2433 26.4094 56.3309 24.5479 56.3309 22.2211C56.3309 19.9525 58.1854 18.0328 60.5035 18.0328H60.2717C62.5319 18.0328 64.4444 19.8943 64.4444 22.2211C64.3864 24.5479 62.5319 26.4094 60.2717 26.4094ZM60.3876 14.4263C56.099 14.4263 52.6218 17.9165 52.6218 22.2211C52.6218 26.5257 56.099 30.0159 60.3876 30.0159C64.6762 30.0159 68.1534 26.5257 68.1534 22.2211C68.1534 17.9165 64.6762 14.4263 60.3876 14.4263Z" transform="translate(-52 0)"/><path d="M80.3237 8.26019L72.1523 0L63.9229 8.26019L66.7046 11.0524L72.1523 5.58435L77.542 11.0524L80.3237 8.26019Z" transform="translate(-52 0)"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Ahooga fair van in its wrap (pink and blue), on navy. Drawn from the wrapped van photos. -->
+  <defs>
+    <clipPath id="body"><path d="M118 352H92q-22 0-22-22v-46q0-20 18-30l58-26q22-56 64-56h204q26 0 26 26v154q0 22-22 22z"/></clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#002159"/>
+  <g transform="translate(0 -26)">
+  <ellipse cx="268" cy="398" rx="196" ry="10" fill="#000" opacity=".25"/>
+  <g clip-path="url(#body)">
+    <rect x="60" y="160" width="400" height="200" fill="#4148cc"/>
+    <path d="M232 160h104l124 140v60H120z" fill="#f2105c"/>
+    <path d="M212 360l66-58 66 58z" fill="#4148cc"/>
+    <path d="M140 246l52-24q12-26 34-30v54z" fill="#1d2236"/>
+    <rect x="60" y="334" width="400" height="26" fill="#1d2236"/>
+  </g>
+  <g fill="#fff" opacity=".95">
+    <circle cx="330" cy="232" r="13" fill="none" stroke="#fff" stroke-width="6"/>
+    <circle cx="384" cy="232" r="13" fill="none" stroke="#fff" stroke-width="6"/>
+    <path d="M330 232l18-26h24l12 26M348 206l-6-10" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g>
+    <circle cx="160" cy="352" r="44" fill="#002159"/>
+    <circle cx="160" cy="352" r="34" fill="#141414"/>
+    <circle cx="160" cy="352" r="15" fill="#e8eaf0"/>
+    <circle cx="378" cy="352" r="44" fill="#002159"/>
+    <circle cx="378" cy="352" r="34" fill="#141414"/>
+    <circle cx="378" cy="352" r="15" fill="#e8eaf0"/>
+  </g>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
 // Keeps the app shell available offline. Data offline is handled in app.js (cached state + sync queue).
 const CACHE = 'fairvans-__BUILD__';
-const SHELL = ['./', 'index.html', 'app.js?v=__BUILD__', 'logic.js?v=__BUILD__', 'styles.css?v=__BUILD__', 'icon.svg', 'manifest.webmanifest'];
+const SHELL = ['./', 'index.html', 'app.js?v=__BUILD__', 'logic.js?v=__BUILD__', 'styles.css?v=__BUILD__', 'icon.svg', 'icon-192.png', 'apple-touch-icon.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

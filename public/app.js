@@ -539,10 +539,14 @@ function installHint() {
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if (window.__PREVIEW__ || standalone || localStorage.getItem('fv_hint_done') || isDesktop()) return null;
   const done = () => { localStorage.setItem('fv_hint_done', '1'); render(); };
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), android = /android/i.test(navigator.userAgent);
+  const step = (who, txt) => h('li', null, h('strong', null, who + ': '), txt);
   return h('div', { class: 'card', style: 'margin-bottom:12px;border-color:var(--navy)' },
-    h('div', { class: 'name' }, 'Put the app on your home screen'),
-    h('div', { class: 'small muted', style: 'margin-top:4px' }, ios ? 'Safari: tap Share, then “Add to Home Screen”. It then opens like an app, also without signal.' : 'It then opens like an app, also without signal.'),
+    h('div', { class: 'row' }, h('img', { src: 'icon.svg', alt: '', width: 44, height: 44, style: 'border-radius:10px;flex:none' }),
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Put the app on your home screen'), h('div', { class: 'small muted' }, 'One tap to open, also without signal.'))),
+    h('ol', { class: 'helplist small', style: 'margin-top:10px' },
+      !android ? step('iPhone', 'open this link in Safari, tap Share (square with arrow), then “Add to Home Screen”.') : null,
+      !ios ? step('Android', 'open this link in Chrome, tap ⋮ (top right), then “Add to Home screen” or “Install app”.') : null),
     h('div', { class: 'row', style: 'margin-top:10px' },
       installEvt ? h('button', { class: 'btn sm primary', onclick: async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; done(); } }, 'Install') : null,
       h('button', { class: 'btn sm ghost', onclick: done }, installEvt ? 'Not now' : 'Got it')));
@@ -2287,7 +2291,7 @@ function helpSheet() {
     h('h3', { style: 'margin-top:18px' }, 'Good to know'),
     h('ul', { class: 'helplist' },
       h('li', null, 'Your link is your login. Don’t forward it. Lost it? Ask Alix for a new one.'),
-      h('li', null, 'Put the app on your home screen: it then opens like an app, also without signal.'),
+      h('li', null, 'Put the app on your home screen. iPhone: Safari, Share, “Add to Home Screen”. Android: Chrome, ⋮, “Add to Home screen”. It then opens like an app, also without signal.'),
       h('li', null, 'The envelope is your inbox: reports, orders and alerts.'),
       h('li', null, 'Something wrong or unclear? Message Alix.')));
 }
