@@ -1,7 +1,7 @@
 import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
-  RESTOCK_STATUS, OPEN_RESTOCK, odooLine,
+  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, captainOf, closures, fairFactor,
 } from './logic.js';
 
 // ============================================================ state
@@ -151,7 +151,8 @@ function myScopeAlerts() {
   const all = computeAlerts(S);
   const p = S.me;
   if (!p || p.role !== 'rep') return all;
-  const mine = (a) => (a.vanId && a.vanId === p.van_id) || a.who === p.name;
+  const vans = p.van_ids?.length ? p.van_ids : [p.van_id].filter(Boolean);
+  const mine = (a) => (a.vanId && vans.includes(a.vanId)) || a.who === p.name;
   const out = all.filter(mine);
   out.snoozed = (all.snoozed || []).filter(mine);
   return out;
@@ -310,6 +311,10 @@ const fmtQ = (it, n) => `${Math.round(Number(n) * 10) / 10}${unitLabel(it, n) ? 
 const langPills = (langs) => (langs || []).map((l) => h('span', { class: 'pill lang' }, l));
 const locName = (id) => (id ? S.loc[id]?.name || id : 'Supplier');
 const person = () => (S?.me ? S.people.find((p) => p.id === S.me.id) || S.me : null);
+// Vans this person is responsible for: their own van plus any van they drive at an upcoming fair
+const myVanIds = () => { const p = person(); return S?.me?.van_ids?.length ? S.me.van_ids : p?.van_id ? [p.van_id] : []; };
+const myVan = () => myVanIds()[0] || null;
+const isMine = (vanId) => !!vanId && myVanIds().includes(vanId);
 const role = () => person()?.role || 'rep';
 const myName = () => person()?.name || 'Someone';
 const sevPill = (s) => h('span', { class: `pill ${s}` }, s === 'red' ? 'Urgent' : s === 'amber' ? 'Soon' : 'Reminder');
@@ -332,9 +337,9 @@ function render() {
   if (!allowedPages().includes(r.page === 'van' ? 'vans' : r.page)) r.page = 'home';
   const pages = { home: homeView, dashboard: dashboardView, van: vanView, vans: vanView, stock: stockView, log: logView,
     report: reportView, alerts: alertsView, fairs: fairsView, history: historyView, inbox: inboxView, admin: adminView, restocks: restocksView,
-    lowstock: lowStockView, packing: packingView };
+    lowstock: lowStockView, packing: packingView, ontheway: onTheWayView, garage: garageView, routes: routesView };
   const view = (pages[r.page] || homeView)(r.arg);
-  const wide = ['dashboard', 'stock', 'history', 'admin', 'fairs', 'lowstock', 'packing'].includes(r.page);
+  const wide = ['dashboard', 'stock', 'history', 'admin', 'fairs', 'lowstock', 'packing', 'routes'].includes(r.page);
   app.replaceChildren(...[topbar(), syncBanner(), h('div', { class: 'shell' }, sideNav(r.page), h('main', { class: wide ? '' : 'narrow' }, view)), bottomNav(r.page)].filter(Boolean));
   window.scrollTo(0, y);
   try { localStorage.setItem('fv_drafts', JSON.stringify({ L, R })); } catch { /* ignore */ }
@@ -362,7 +367,7 @@ function unread() {
 function myAlerts() {
   const p = person();
   if (p.role !== 'rep') return ALERTS.filter((a) => a.who === p.name || (p.name === 'Alix' && a.who === 'Alix'));
-  return ALERTS.filter((a) => a.who === p.name || (p.van_id && a.vanId === p.van_id && ['load', 'kit', 'weight'].includes(a.kind)));
+  return ALERTS.filter((a) => a.who === p.name || (isMine(a.vanId) && ['load', 'kit', 'weight', 'shipment_late'].includes(a.kind)));
 }
 
 function topbar() {
@@ -377,15 +382,15 @@ function topbar() {
 const NAV = [
   ['dashboard', 'Dashboard', 'dash'], ['lowstock', 'Low stock', 'low'], ['home', 'Home', 'home'], ['vans', 'Vans', 'van'], ['stock', 'Stock', 'stock'],
   ['log', 'Log movement', 'log'], ['report', 'After-fair report', 'report'], ['alerts', 'Alerts', 'alert'],
-  ['restocks', 'Restocks', 'truck'], ['fairs', 'Fairs', 'fairs'], ['history', 'History', 'history'], ['inbox', 'Inbox', 'bell'],
+  ['restocks', 'Restocks', 'truck'], ['ontheway', 'On the way', 'truck'], ['garage', 'My garage', 'stock'], ['routes', 'Van routes', 'van'], ['fairs', 'Fairs', 'fairs'], ['history', 'History', 'history'], ['inbox', 'Inbox', 'bell'],
   ['packing', 'Packing list', 'list'], ['admin', 'Admin', 'admin'],
 ];
 const ROLE_PAGES = {
-  rep: ['home', 'vans', 'log', 'report', 'alerts', 'restocks', 'history', 'inbox'],
-  ops: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'fairs', 'history', 'inbox', 'admin'],
-  admin: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'fairs', 'history', 'inbox', 'packing', 'admin'],
+  rep: ['home', 'vans', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'garage', 'routes', 'history', 'inbox'],
+  ops: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'routes', 'fairs', 'history', 'inbox', 'admin'],
+  admin: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'routes', 'fairs', 'history', 'inbox', 'packing', 'admin'],
 };
-const allowedPages = () => ROLE_PAGES[role()] || ROLE_PAGES.rep;
+const allowedPages = () => (ROLE_PAGES[role()] || ROLE_PAGES.rep).filter((id) => id !== 'garage' || person()?.location_id);
 function sideNav(page) {
   const cur = page === 'van' ? 'vans' : page;
   const ok = allowedPages();
@@ -394,7 +399,8 @@ function sideNav(page) {
     h('a', { href: `#/${id}`, class: cur === id ? 'on' : '' }, icon(ic), id === 'vans' && role() === 'rep' ? 'My van' : label,
       id === 'alerts' && ALERTS.filter((a) => a.severity === 'red').length ? h('span', { class: 'count' }, ALERTS.filter((a) => a.severity === 'red').length) : null,
       id === 'inbox' && unread() ? h('span', { class: 'count' }, unread()) : null,
-      id === 'restocks' && pendingRestocks().length ? h('span', { class: 'count' }, pendingRestocks().length) : null),
+      id === 'restocks' && pendingRestocks().length ? h('span', { class: 'count' }, pendingRestocks().length) : null,
+      id === 'ontheway' && incoming().length ? h('span', { class: 'count' }, incoming().length) : null),
   ]));
 }
 function bottomNav(page) {
@@ -412,8 +418,9 @@ function bottomNav(page) {
       const close = openSheet('More', h('div', { class: 'list' }, more.map(([id, l, ic]) => h('a', { class: 'li tap', href: `#/${id}`, style: 'text-decoration:none', onclick: () => close() },
         icon(ic), h('span', { class: 'name grow' }, l),
         id === 'restocks' && pendingRestocks().length ? h('span', { class: 'pill red' }, pendingRestocks().length) : null,
-        id === 'inbox' && unread() ? h('span', { class: 'pill red' }, unread()) : null))));
-    } }, icon('menu'), 'More', unread() || pendingRestocks().length ? h('span', { class: 'count' }, '•') : null));
+        id === 'inbox' && unread() ? h('span', { class: 'pill red' }, unread()) : null,
+        id === 'ontheway' && incoming().length ? h('span', { class: 'pill y' }, incoming().length) : null))));
+    } }, icon('menu'), 'More', unread() || pendingRestocks().length || incoming().length ? h('span', { class: 'count' }, '•') : null));
 }
 
 // ============================================================ login: name, then personal PIN
@@ -442,11 +449,14 @@ function pickerView() {
 function homeView() {
   const p = person();
   const mine = myAlerts().filter((a) => a.severity !== 'info');
-  const vans = [...S.vans].sort((a, b) => (a.id === p.van_id ? -1 : b.id === p.van_id ? 1 : 0));
+  const vans = [...S.vans].sort((a, b) => (isMine(b.id) ? 1 : 0) - (isMine(a.id) ? 1 : 0));
+  const coming = incoming();
   return h('div', null,
     h('h1', null, `Hi ${p.name}`),
     installHint(),
+    closureBanner(),
     myRestocks().map(restockCard),
+    coming.length ? [h('h2', null, `On the way to you (${coming.length})`), coming.map(shipmentCard)] : null,
     h('div', { class: 'grid2' },
       h('button', { class: 'bigbtn y', onclick: () => { L = null; go('#/log'); } }, icon('log'), h('span', null, 'Log movement', h('br'), h('small', null, 'Received, loaded, returned'))),
       h('button', { class: 'bigbtn k', onclick: () => { R = null; go('#/report'); } }, icon('report'), h('span', null, 'After-fair report', h('br'), h('small', null, 'Under a minute')))),
@@ -566,7 +576,7 @@ function noVan() {
 function vanView(arg) {
   const p = person();
   if (!S.vans.length) return noVan();
-  const vanId = S.loc[arg]?.kind === 'van' ? arg : p.van_id || S.vans[0].id;
+  const vanId = S.loc[arg]?.kind === 'van' ? arg : myVan() || S.vans[0].id;
   const van = S.loc[vanId];
   const f = nextFair(S, vanId);
   const short = vanShortList(ALERTS, vanId);
@@ -681,7 +691,7 @@ function startLog(preset) {
 function defaultsFor(type) {
   const p = person();
   const holder = p.location_id || (p.van_id && S.loc[p.van_id]?.home_holder_id) || null;
-  const van = p.van_id || S.vans.find((v) => v.home_holder_id === holder)?.id || S.vans[0].id;
+  const van = myVan() || S.vans.find((v) => v.home_holder_id === holder)?.id || S.vans[0].id;
   if (type === 'received') return { type, to: holder || 'julia', from: (holder || 'julia') === 'brainlog' ? '' : 'brainlog' };
   if (type === 'loaded') return { type, from: holder || S.loc[van].home_holder_id || 'brainlog', to: van, fairId: nextFair(S, van)?.id || '' };
   if (type === 'returned') return { type, from: holder || van, to: 'brainlog' };
@@ -832,7 +842,7 @@ function reportLines(vanId, fair) {
 function reportView() {
   const p = person();
   if (!S.vans.length) return noVan();
-  if (!R) R = reportDefaults(p.van_id || S.vans[0].id);
+  if (!R) R = reportDefaults(myVan() || S.vans[0].id);
   const fair = S.fair[R.fairId];
   const lines = reportLines(R.vanId, fair);
   const answered = lines.filter((l) => R.lines[l.key]?.ok !== undefined || (R.lines[l.key]?.qty ?? '') !== '').length;
@@ -897,7 +907,7 @@ const pendingRestocks = () => (S.restocks || []).filter((r) => r.status === 'awa
 function myRestocks() {
   const p = person();
   const open = (S.restocks || []).filter((r) => ['awaiting_address', 'failed'].includes(r.status));
-  return p.role === 'rep' ? open.filter((r) => r.van_id === p.van_id) : open;
+  return p.role === 'rep' ? open.filter((r) => isMine(r.van_id)) : open;
 }
 function lineText(l) {
   const it = S.item[l.itemId];
@@ -922,7 +932,7 @@ function restockCard(r) {
     h('div', { class: 'row wrap', style: 'margin-top:10px' },
       st === 'awaiting_address' ? h('button', { class: 'btn sm primary', onclick: () => restockSheet(r) }, 'Confirm delivery address') : null,
       st === 'failed' ? h('button', { class: 'btn sm primary', onclick: async () => { if (await act(() => api(`/api/restocks/${r.id}/reopen`, 'POST', { by: myName() }))) restockSheet(S.restocks.find((x) => x.id === r.id)); } }, 'Fix and retry') : null,
-      st === 'sent' ? h('button', { class: 'btn sm primary', onclick: () => deliveredSheet(r) }, 'Mark delivered') : null,
+      st === 'sent' ? h('button', { class: 'btn sm primary', onclick: () => deliveredSheet(r) }, 'Arrived') : null,
       st === 'sent' ? odooLink(r) : null,
       ['awaiting_address', 'failed'].includes(st) ? h('button', { class: 'btn sm ghost', onclick: () => { if (confirm('Cancel this restock?')) act(() => api(`/api/restocks/${r.id}/cancel`, 'POST', { by: myName() }), 'Restock cancelled'); } }, 'Not needed') : null));
 }
@@ -936,12 +946,16 @@ function restockSheet(r) {
     fair && (fair.address?.street || fair.city) ? ['Fair venue', { name: `Ahooga stand · ${fair.name}`, street: fair.address?.street || '', zip: fair.address?.zip || '', city: fair.city || '', country: fair.country || '', phone: '' }] : null,
     home?.address?.street ? [home.name, { ...home.address, country: home.address.country || home.country }] : null,
     last ? ['Last used', last] : null,
+    ...(S.addresses || []).map((a) => [a.label || a.name || a.city, a]),
   ].filter(Boolean);
   const F = {};
   const field = (k, label, attrs = {}) => { F[k] = h('input', { class: 'in', autocomplete: 'off', ...attrs }); return h('div', null, h('label', { class: 'f' }, label), F[k]); };
   F.country = h('select', { class: 'in' }, h('option', { value: '' }, 'Country'), COUNTRIES.map((c) => h('option', { value: c }, c)));
   const fill = (a) => { for (const k of ['name', 'street', 'zip', 'city', 'phone']) F[k].value = a[k] || ''; F.country.value = a.country || ''; };
   const needed = h('input', { class: 'in', type: 'date', value: r.needed_by || '' });
+  const closedHint = h('div', { class: 'small', style: 'color:var(--red)' });
+  const checkClosed = () => { const c = closures(S).find((x) => needed.value >= x.from && needed.value <= x.to); closedHint.textContent = c ? `${c.label || 'Closed'} ${fmtDate(c.from)} to ${fmtDate(c.to)}: nothing ships then.` : ''; };
+  needed.addEventListener('change', checkClosed);
   const note = h('input', { class: 'in', placeholder: 'e.g. Hall 4, stand B12. Call Daniel on arrival' });
   const ok = h('input', { type: 'checkbox' });
   const qtyInputs = (r.lines || []).map((l) => {
@@ -962,7 +976,7 @@ function restockSheet(r) {
     field('street', 'Street and number'),
     h('div', { class: 'grid2' }, field('zip', 'Postcode'), field('city', 'City')),
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Country'), F.country), field('phone', 'Phone on site', { type: 'tel' })),
-    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Needed by'), needed), h('div', null, h('label', { class: 'f' }, 'Delivery note'), note)),
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Needed by'), needed, closedHint), h('div', null, h('label', { class: 'f' }, 'Delivery note'), note)),
     h('label', { class: 'check', style: 'margin-top:12px;align-items:flex-start' }, ok, h('span', null, 'I confirm the van will be at this address on the delivery date')),
     msg,
     h('div', { class: 'sticky-bottom', style: 'bottom:0' }, h('button', { class: 'btn primary block', style: 'min-height:56px', onclick: async (e) => {
@@ -980,6 +994,7 @@ function restockSheet(r) {
       e.target.disabled = false; e.target.textContent = 'Confirm address and create Odoo transfer';
     } }, 'Confirm address and create Odoo transfer')));
   if (suggestions.length === 1) fill(suggestions[0][1]);
+  checkClosed();
 }
 
 function deliveredSheet(r) {
@@ -1220,13 +1235,14 @@ function fairsView() {
     h('div', { class: 'list', style: 'margin-top:10px' }, list.length ? list.map((f) => h('div', { class: 'li tap', onclick: () => fairSheet(f) },
       h('div', { style: 'width:74px;flex:none' }, h('div', { class: 'name' }, fmtDate(f.start_date, false)), h('div', { class: 'sub' }, f.end_date !== f.start_date ? `→ ${fmtDate(f.end_date, false)}` : '')),
       h('div', { class: 'grow' }, h('div', { class: 'name' }, f.name, f.status === 'cancelled' ? h('span', { class: 'pill info', style: 'margin-left:6px' }, 'Cancelled') : null),
-        h('div', { class: 'row wrap sub', style: 'margin-top:4px' }, locName(f.van_id), f.country ? ` · ${f.country}` : '', ...langPills(f.languages),
+        h('div', { class: 'row wrap sub', style: 'margin-top:4px' }, f.van_id ? locName(f.van_id) : 'No van · by car', captainOf(S, f) && f.van_id ? ` · ${captainOf(S, f).name}` : '', f.country ? ` · ${f.country}` : '', ...langPills(f.languages),
+          fairFactor(f) !== 1 ? h('span', { class: 'pill y' }, `×${fairFactor(f)} material`) : null,
           conflictIds.has(f.id) ? h('span', { class: 'pill amber' }, 'Van double-booked') : null)))) : h('div', { class: 'empty' }, 'No fairs')));
 }
 
 function fairSheet(f) {
   const isNew = !f;
-  const d = f ? { ...f, languages: [...f.languages] } : { name: '', start_date: todayISO(), end_date: '', city: '', country: 'DE', languages: ['DE'], van_id: S.vans[0].id, status: 'planned', note: '' };
+  const d = f ? { ...f, languages: [...f.languages] } : { name: '', start_date: todayISO(), end_date: '', city: '', country: 'DE', languages: ['DE'], van_id: S.vans[0].id, captain_id: null, material_factor: 1, status: 'planned', note: '' };
   let langsTouched = !isNew;
   const name = h('input', { class: 'in', value: d.name, placeholder: 'Fair name' });
   const start = h('input', { class: 'in', type: 'date', value: d.start_date });
@@ -1242,7 +1258,9 @@ function fairSheet(f) {
   drawLangs();
   const country = h('select', { class: 'in', onchange: (e) => { d.country = e.target.value; if (!langsTouched) { d.languages = [...(COUNTRY_LANGS[d.country] || ['EN'])]; drawLangs(); } } },
     ['DE', 'AT', 'CH', 'BE', 'NL', 'LU', 'FR', 'UK', 'SE'].map((c) => h('option', { value: c, selected: c === d.country }, c)));
-  const van = h('select', { class: 'in' }, S.vans.map((v) => h('option', { value: v.id, selected: v.id === d.van_id }, v.name)));
+  const van = h('select', { class: 'in' }, [...S.vans.map((v) => [v.id, v.name]), ['', 'No van (material by car)']].map(([v, n]) => h('option', { value: v, selected: v === (d.van_id || '') }, n)));
+  const captain = h('select', { class: 'in' }, [['', 'Usual van responsible'], ...S.people.filter((p) => p.role !== 'admin' || p.van_id).map((p) => [p.id, p.name])].map(([v, n]) => h('option', { value: v, selected: v === (d.captain_id || '') }, n)));
+  const factor = h('input', { class: 'in', type: 'number', min: 0.5, max: 5, step: 0.5, value: d.material_factor ?? 1 });
   const status = h('select', { class: 'in' }, ['planned', 'confirmed', 'cancelled'].map((s) => h('option', { value: s, selected: s === d.status }, s)));
   const close = openSheet(isNew ? 'Add fair' : 'Edit fair',
     h('label', { class: 'f' }, 'Name'), name,
@@ -1251,13 +1269,15 @@ function fairSheet(f) {
     h('label', { class: 'f' }, 'Venue address (suggested for restock deliveries)'), h('div', { class: 'grid2', style: 'grid-template-columns:2fr 1fr' }, street, zip),
     h('label', { class: 'f' }, 'Languages needed'), langBox,
     h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Van'), van), h('div', null, h('label', { class: 'f' }, 'Status'), status)),
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Van responsible at this fair'), captain),
+      h('div', null, h('label', { class: 'f' }, 'Material multiplier (long fair = 2)'), factor)),
     h('label', { class: 'f' }, 'Note'), note,
     h('div', { class: 'row', style: 'margin-top:16px' },
       isNew ? null : h('button', { class: 'btn', onclick: async () => { if (confirm(`Delete ${d.name}?`) && await act(() => api(`/api/fairs/${encodeURIComponent(d.id)}`, 'DELETE'), 'Fair deleted')) close(); } }, 'Delete'),
       h('button', { class: 'btn primary grow', onclick: async () => {
         if (!name.value.trim() || !start.value) return toast('Name and start date are required', true);
         if (!d.languages.length) return toast('Pick at least one language', true);
-        const body = { id: d.id, name: name.value.trim(), start_date: start.value, end_date: end.value < start.value ? start.value : end.value, city: city.value, country: country.value, languages: d.languages, van_id: van.value, status: status.value, note: note.value, address: { street: street.value.trim(), zip: zip.value.trim() } };
+        const body = { id: d.id, name: name.value.trim(), start_date: start.value, end_date: end.value < start.value ? start.value : end.value, city: city.value, country: country.value, languages: d.languages, van_id: van.value || null, captain_id: captain.value || null, material_factor: Number(factor.value) || 1, status: status.value, note: note.value, address: { street: street.value.trim(), zip: zip.value.trim() } };
         if (await act(() => api('/api/fairs', 'PUT', body), 'Fair saved')) close();
       } }, 'Save')));
 }
@@ -1377,9 +1397,9 @@ function exportButtons(tables) {
 
 // ============================================================ admin
 function adminView() {
-  const tabs = [['items', 'Items'], ['locations', 'Vans & holders'], ['people', 'People'], ['settings', 'Settings']].filter(([id]) => role() === 'admin' || id === 'locations');
+  const tabs = [['items', 'Items'], ['locations', 'Vans & holders'], ['addresses', 'Addresses'], ['people', 'People'], ['settings', 'Settings']].filter(([id]) => role() === 'admin' || ['locations', 'addresses'].includes(id));
   if (!tabs.some(([id]) => id === ui.adminTab)) ui.adminTab = tabs[0][0];
-  const body = { items: adminItems, locations: adminLocations, people: adminPeople, settings: adminSettings }[ui.adminTab]();
+  const body = { items: adminItems, locations: adminLocations, addresses: adminAddresses, people: adminPeople, settings: adminSettings }[ui.adminTab]();
   return h('div', null, h('h1', null, 'Admin'),
     h('div', { class: 'chips', style: 'margin-bottom:14px' }, tabs.map(([id, n]) => h('button', { class: ui.adminTab === id ? 'on' : '', onclick: () => { ui.adminTab = id; render(); } }, n))), body);
 }
@@ -1611,6 +1631,7 @@ function adminSettings() {
       inputs.map(({ inp, label }) => [h('label', { class: 'f' }, label), inp]),
       h('label', { class: 'check', style: 'margin-top:10px' }, digest, 'Weekly digest email (Monday morning)'),
       h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: () => act(() => api('/api/settings', 'PUT', { ...Object.fromEntries(inputs.map(({ k, inp }) => [k, inp.value])), weekly_digest: digest.checked ? '1' : '0' }), 'Settings saved') }, 'Save settings')),
+    closuresCard(),
     odooSettingsCard(),
     h('div', { class: 'card' }, h('h3', null, 'Run now'),
       h('p', { class: 'small muted' }, 'Checks run every hour by themselves. Use these to test notifications.'),
@@ -1675,3 +1696,201 @@ setInterval(() => {
   if (QUEUE.length) flushQueue();
   if (document.visibilityState === 'visible' && !sheetOpen && !typing && !['log', 'report'].includes(r)) refresh();
 }, 60000);
+
+// ============================================================ closures (office / BrainLog closed)
+function closureBanner() {
+  const today = todayISO();
+  const c = closures(S).find((x) => x.to >= today && daysBetween(today, x.from) <= 21);
+  if (!c) return null;
+  const now_ = c.from <= today;
+  return h('div', { class: 'warn', style: 'margin-bottom:12px' }, now_
+    ? `${c.label || 'Closed'} until ${fmtDate(c.to)}: nothing is shipped or ordered.`
+    : `${c.label || 'Closed'} ${fmtDate(c.from)} to ${fmtDate(c.to)}. Anything needed before then must be ordered in the next ${daysBetween(today, c.from)} days.`);
+}
+
+function closuresCard() {
+  let list = closures(S).map((c) => ({ ...c }));
+  const box = h('div');
+  const draw = () => box.replaceChildren(...list.map((c, i) => h('div', { class: 'row wrap', style: 'margin-top:8px' },
+    h('input', { class: 'in', type: 'date', value: c.from, style: 'max-width:160px', onchange: (e) => (c.from = e.target.value) }),
+    h('input', { class: 'in', type: 'date', value: c.to, style: 'max-width:160px', onchange: (e) => (c.to = e.target.value) }),
+    h('input', { class: 'in grow', value: c.label || '', placeholder: 'e.g. Ahooga closed', onchange: (e) => (c.label = e.target.value) }),
+    h('button', { class: 'btn sm ghost', onclick: () => { list.splice(i, 1); draw(); } }, 'Remove'))));
+  draw();
+  return h('div', { class: 'card' }, h('h3', null, 'Closures'),
+    h('p', { class: 'small muted' }, 'Days when nothing ships (holidays). Restocks due in a closure move to the last working day before it, and everyone gets a warning two weeks ahead.'),
+    box,
+    h('div', { class: 'row', style: 'margin-top:10px' },
+      h('button', { class: 'btn sm', onclick: () => { list.push({ from: todayISO(), to: todayISO(), label: '' }); draw(); } }, '+ Add closure'),
+      h('button', { class: 'btn sm primary', onclick: () => {
+        const clean = list.filter((c) => c.from && c.to).map((c) => ({ from: c.from, to: c.to < c.from ? c.from : c.to, label: c.label || '' })).sort((a, b) => a.from.localeCompare(b.from));
+        act(() => api('/api/settings', 'PUT', { closures: JSON.stringify(clean) }), 'Closures saved');
+      } }, 'Save closures')));
+}
+
+// ============================================================ address book
+function adminAddresses() {
+  const list = S.addresses || [];
+  return h('div', null,
+    h('p', { class: 'small muted' }, 'Places that come back: van builders, partner shops, hotels. They show up as one-tap suggestions when a restock delivery address is confirmed.'),
+    h('div', { class: 'list' }, list.length ? list.map((a) => h('div', { class: 'li tap', onclick: () => bookSheet(a) },
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, a.label || a.name), h('div', { class: 'sub' }, addrText(a)))))
+      : h('div', { class: 'empty' }, 'No saved addresses yet')),
+    h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: () => bookSheet(null) }, '+ Add address'));
+}
+
+function bookSheet(a) {
+  const d = a || {};
+  const F = {};
+  const field = (k, label, attrs = {}) => { F[k] = h('input', { class: 'in', value: d[k] || '', ...attrs }); return h('div', null, h('label', { class: 'f' }, label), F[k]); };
+  F.country = h('select', { class: 'in' }, COUNTRIES.map((c) => h('option', { value: c, selected: c === (d.country || 'DE') }, c)));
+  const close = openSheet(a ? 'Edit address' : 'New address',
+    field('label', 'Short name', { placeholder: 'e.g. Wood n Objects (van build)' }),
+    field('name', 'Recipient on the parcel'),
+    field('street', 'Street and number'),
+    h('div', { class: 'grid2' }, field('zip', 'Postcode'), field('city', 'City')),
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Country'), F.country), field('phone', 'Phone', { type: 'tel' })),
+    field('note', 'Note'),
+    h('div', { class: 'row', style: 'margin-top:16px' },
+      a ? h('button', { class: 'btn', onclick: async () => { if (confirm(`Delete ${d.label || d.name}?`) && await act(() => api(`/api/addresses/${encodeURIComponent(d.id)}`, 'DELETE'), 'Deleted')) close(); } }, 'Delete') : null,
+      h('button', { class: 'btn primary grow', onclick: async () => {
+        const body = { id: d.id, country: F.country.value, ...Object.fromEntries(['label', 'name', 'street', 'zip', 'city', 'phone', 'note'].map((k) => [k, F[k].value.trim()])) };
+        if (!body.street || !body.city) return toast('Street and city are required', true);
+        if (await act(() => api('/api/addresses', 'PUT', body), 'Address saved')) close();
+      } }, 'Save')));
+}
+
+// ============================================================ shipments: on the way
+function myLocIds() { const p = person(); return [...myVanIds(), p?.location_id].filter(Boolean); }
+function incoming() {
+  if (!S) return [];
+  const open = (S.shipments || []).filter((x) => x.status === 'in_transit');
+  return role() === 'rep' ? open.filter((x) => myLocIds().includes(x.to_id)) : open;
+}
+
+function shipmentCard(sh) {
+  const late = sh.eta && sh.eta < todayISO() && sh.status === 'in_transit';
+  const mineToReceive = role() !== 'rep' || myLocIds().includes(sh.to_id);
+  return h('div', { class: `card alert ${late ? 'amber' : ''}`, style: 'margin-bottom:10px' },
+    h('div', { class: 'row' }, h('div', { class: 'title grow' }, `${locName(sh.from_id) || 'Supplier'} → ${locName(sh.to_id)}`),
+      h('span', { class: `pill ${sh.status === 'arrived' ? 'green' : sh.status === 'cancelled' ? 'info' : late ? 'amber' : 'y'}` },
+        sh.status === 'arrived' ? 'Arrived' : sh.status === 'cancelled' ? 'Cancelled' : late ? 'Late' : 'On the way')),
+    h('div', { class: 'detail' }, (sh.lines || []).map(lineText).join(' · ')),
+    h('div', { class: 'small muted', style: 'margin-top:6px' }, [sh.eta ? `Expected ${fmtDate(sh.eta)}` : null, sh.sent_by ? `sent by ${sh.sent_by}` : null, sh.note,
+      sh.arrived_at ? `arrived ${fmtWhen(sh.arrived_at)} (${sh.arrived_by || '?'})` : null].filter(Boolean).join(' · ')),
+    sh.status === 'in_transit' ? h('div', { class: 'row wrap', style: 'margin-top:10px' },
+      mineToReceive ? h('button', { class: 'btn sm primary', onclick: () => arrivedSheet(sh) }, 'Arrived') : null,
+      role() !== 'rep' ? h('button', { class: 'btn sm ghost', onclick: () => { if (confirm('Cancel this shipment?')) act(() => api(`/api/shipments/${sh.id}/cancel`, 'POST', {}), 'Shipment cancelled'); } }, 'Cancel') : null) : null);
+}
+
+function arrivedSheet(sh) {
+  const inputs = (sh.lines || []).map((l) => {
+    const it = S.item[l.itemId];
+    const inp = h('input', { class: 'in', type: 'number', inputmode: 'decimal', min: 0, value: l.qty, style: 'width:96px;text-align:right' });
+    return { l, inp, el: h('div', { class: 'li' }, h('div', { class: 'grow name' }, it?.name || l.itemId, ' ', l.lang ? h('span', { class: 'pill lang' }, l.lang) : null), inp, h('span', { class: 'small muted', style: 'width:48px' }, unitLabel(it, 2) || 'pcs')) };
+  });
+  const close = openSheet(`Arrived at ${locName(sh.to_id)}`,
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'What actually arrived? Change a number if something is missing.'),
+    h('div', { class: 'list' }, inputs.map((x) => x.el)),
+    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: async () => {
+      if (!navigator.onLine) return toast('Needs signal to confirm an arrival', true);
+      if (await act(() => api(`/api/shipments/${sh.id}/arrived`, 'POST', { lines: inputs.map(({ l, inp }) => ({ itemId: l.itemId, lang: l.lang, qty: Number(inp.value) })) }), `Added to ${locName(sh.to_id)}`)) close();
+    } }, 'Confirm arrival'));
+}
+
+function newShipmentSheet(preset = {}) {
+  const from = h('select', { class: 'in' }, [['brainlog', 'BrainLog'], ...S.holders.filter((x) => x.id !== 'brainlog').map((x) => [x.id, x.name]), ['', 'Supplier / other']].map(([v, n]) => h('option', { value: v, selected: v === (preset.from ?? 'brainlog') }, n)));
+  const to = h('select', { class: 'in' }, [...S.vans, ...S.holders].map((x) => h('option', { value: x.id, selected: x.id === preset.to }, x.name)));
+  const eta = h('input', { class: 'in', type: 'date', value: preset.eta || '' });
+  const note = h('input', { class: 'in', placeholder: 'e.g. DHL tracking, pallet, who brings it' });
+  const lines = [];
+  const box = h('div', { class: 'list' });
+  const items = activeItems(S).filter((i) => i.type === 'consumable' && i.tracked);
+  const addLine = () => {
+    const itSel = h('select', { class: 'in grow' }, items.map((i) => h('option', { value: i.id }, i.name)));
+    const langSel = h('select', { class: 'in', style: 'width:80px' }, ['', ...LANGS].map((l) => h('option', { value: l }, l || '—')));
+    const qty = h('input', { class: 'in', type: 'number', min: 0, inputmode: 'decimal', style: 'width:90px;text-align:right', placeholder: 'qty' });
+    const row = { itSel, langSel, qty };
+    const syncLang = () => { langSel.style.visibility = S.item[itSel.value]?.by_language ? 'visible' : 'hidden'; };
+    itSel.addEventListener('change', syncLang); syncLang();
+    lines.push(row);
+    box.append(h('div', { class: 'li' }, itSel, langSel, qty));
+  };
+  addLine();
+  const close = openSheet('New shipment',
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'For anything sent to a van or a garage. The receiver sees it under “On the way” and taps Arrived; stock is only moved then.'),
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'From'), from), h('div', null, h('label', { class: 'f' }, 'To'), to)),
+    h('h3', null, 'Items'), box, h('button', { class: 'btn sm', style: 'margin-top:8px', onclick: addLine }, '+ Line'),
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f' }, 'Expected'), eta), h('div', null, h('label', { class: 'f' }, 'Note'), note)),
+    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: async () => {
+      const ls = lines.map((r) => ({ itemId: r.itSel.value, lang: S.item[r.itSel.value]?.by_language ? r.langSel.value : '', qty: Number(r.qty.value) })).filter((l) => l.qty > 0);
+      if (!ls.length) return toast('Add a quantity', true);
+      if (ls.some((l) => S.item[l.itemId]?.by_language && !l.lang)) return toast('Pick the language for brochures', true);
+      if (await act(() => api('/api/shipments', 'POST', { from: from.value || null, to: to.value, lines: ls, eta: eta.value || null, note: note.value.trim() }), 'Shipment added')) close();
+    } }, 'Add shipment'));
+}
+
+function onTheWayView() {
+  const all = S.shipments || [];
+  const open = incoming();
+  const done = all.filter((x) => x.status !== 'in_transit' && (role() !== 'rep' || myLocIds().includes(x.to_id))).slice(0, 15);
+  return h('div', null,
+    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'On the way'),
+      role() !== 'rep' ? h('button', { class: 'btn primary sm', onclick: () => newShipmentSheet() }, '+ New shipment') : null),
+    h('p', { class: 'small muted' }, role() === 'rep' ? 'Everything sent to your van or garage. Tap Arrived when it is there, and it is added to your stock.' : 'Everything sent to a van or garage. Confirmed restocks from BrainLog appear here by themselves.'),
+    open.length ? open.map(shipmentCard) : h('div', { class: 'empty' }, 'Nothing on the way'),
+    done.length ? [h('h2', null, 'Recent'), done.map(shipmentCard)] : null);
+}
+
+// ============================================================ my garage (van responsibles with a stock place)
+function garageView() {
+  const p = person();
+  const g = S.loc[p.location_id];
+  if (!g) return h('div', { class: 'empty' }, 'No garage is linked to you. Ask Alix.');
+  const coming = incoming().filter((x) => x.to_id === g.id);
+  const items = activeItems(S).filter((i) => i.type === 'consumable' && i.tracked);
+  const rows = items.flatMap((it) => (it.by_language ? LANGS : ['']).map((lang) => ({ it, lang, n: qtyAt(S, g.id, it.id, lang) }))).filter((r) => r.n > 0 || !r.lang);
+  return h('div', null,
+    h('h1', null, g.name),
+    h('div', { class: 'small muted' }, `Last counted: ${g.last_checked ? fmtWhen(g.last_checked) : 'never'}`),
+    h('div', { class: 'row wrap', style: 'margin:10px 0' },
+      h('button', { class: 'btn primary sm', onclick: () => stockCheckSheet(g.id) }, 'Count my garage'),
+      h('button', { class: 'btn sm', onclick: () => { L = null; go('#/log'); } }, 'Log a movement')),
+    coming.length ? [h('h2', null, `On the way here (${coming.length})`), coming.map(shipmentCard)] : null,
+    h('h2', null, 'In stock'),
+    CATEGORIES.map((cat) => {
+      const list = rows.filter((r) => r.it.category === cat.id);
+      if (!list.length) return null;
+      return h('details', { class: 'cat', open: true }, h('summary', null, cat.name), h('div', { class: 'list' }, list.map(({ it, lang, n }) =>
+        h('div', { class: 'li tap', onclick: () => consSheet(g.id, it, lang) },
+          h('div', { class: 'grow name' }, it.name, ' ', lang ? h('span', { class: 'pill lang' }, lang) : null),
+          h('span', { class: 'name', style: n ? '' : 'color:var(--grey-3)' }, n ? fmtQ(it, n) : '0')))));
+    }));
+}
+
+// ============================================================ van routes and handovers
+function routesView(arg) {
+  const vans = role() === 'rep' ? S.vans.filter((v) => isMine(v.id)) : S.vans;
+  if (!vans.length) return h('div', { class: 'empty' }, 'No van is linked to you yet.');
+  const carFairs = role() === 'rep' ? [] : upcomingFairs(S, null).filter((f) => !f.van_id).slice(0, 8);
+  return h('div', null,
+    h('h1', null, 'Van routes'),
+    h('p', { class: 'small muted' }, 'Where each van goes next, who drives it, and where it changes hands.'),
+    h('div', { class: 'dash' }, vans.map((v) => h('div', { class: 'card c4' }, h('h3', { style: 'margin-top:0' }, v.name), routeList(v.id)))),
+    carFairs.length ? [h('h2', null, 'Fairs without a van (material by car)'), h('div', { class: 'list' }, carFairs.map((f) =>
+      h('div', { class: 'li' }, h('div', { class: 'grow' }, h('div', { class: 'name' }, f.name), h('div', { class: 'sub' }, `${fmtRange(f)} · ${f.city || ''} ${f.country || ''}`)), ...langPills(f.languages))))] : null);
+}
+
+function routeList(vanId) {
+  const steps = vanRoute(S, vanId);
+  if (!steps.length) return h('div', { class: 'muted' }, 'No fairs planned');
+  return h('div', { class: 'route' }, steps.map((s) => s.kind === 'fair'
+    ? h('div', { class: 'stop' },
+      h('div', { class: 'name' }, s.fair.name, fairFactor(s.fair) !== 1 ? h('span', { class: 'pill y', style: 'margin-left:6px' }, `×${fairFactor(s.fair)}`) : null),
+      h('div', { class: 'sub' }, `${fmtRange(s.fair)} · ${[s.fair.city, s.fair.country].filter(Boolean).join(', ')}`),
+      h('div', { class: 'sub' }, s.captain ? `Van responsible: ${s.captain.name}` : 'No van responsible set'))
+    : h('div', { class: `leg ${s.overlap ? 'bad' : s.handover ? 'hand' : ''}` },
+      s.overlap ? 'Overlaps with the fair before!' : s.handover
+        ? `Handover ${s.fromPerson?.name || '?'} → ${s.toPerson?.name || '?'} · ${s.gap} day${s.gap === 1 ? '' : 's'} between`
+        : `${s.gap} day${s.gap === 1 ? '' : 's'} between`)));
+}

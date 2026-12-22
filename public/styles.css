@@ -263,3 +263,10 @@ table.packing td:first-child { white-space: normal; min-width: 220px; max-width:
 .tablewrap.tall { max-height: calc(100vh - 230px); }
 
 .sheet .li svg { width: 22px; height: 22px; flex: none; }
+
+/* van routes */
+.route { display: flex; flex-direction: column; }
+.route .stop { border-left: 4px solid var(--black); padding: 6px 0 6px 12px; }
+.route .leg { border-left: 4px dotted var(--grey-3, #bbb); padding: 6px 0 6px 12px; margin-left: 0; font-size: 13px; color: var(--grey-4); }
+.route .leg.hand { border-left: 4px solid var(--yellow, #ffd400); color: var(--black); font-weight: 600; }
+.route .leg.bad { border-left-color: var(--red); color: var(--red); font-weight: 600; }

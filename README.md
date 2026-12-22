@@ -99,7 +99,7 @@ npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_res
 
 | Role | Who | Sees and does |
 |---|---|---|
-| Van responsible (rep) | Daniel, Kara, Mark, Stuart | Only their own van and garage: checklist, log movements, after-fair report, their alerts and restocks, their inbox. The server only sends them that data. |
+| Van responsible (rep) | Daniel, Kara, Mark, Stuart, Cara | Their own van, plus any van they are set as **van responsible** for at an upcoming fair (Cara: Big Van DE for Dresden, Hamburg, Hannover), and their garage: checklist, log movements, after-fair report (with a copy to their own email), alerts, restocks, **On the way**, **My garage**, **Van routes**, inbox. The server only sends them that data. |
 | Sales ops | Julia | All vans and holders, **Low stock**, dashboard, fairs, restocks, stock checks, exports, holder addresses. |
 | Admin | Alix | Everything, plus **Packing list**, items, people, personal links and settings. |
 
@@ -109,7 +109,13 @@ npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_res
 
 **Low stock** (Julia): every consumable at every holder and van against what the fairs in the look-ahead window need. *Gap* = what holders and vans together can't cover, i.e. what to order from the supplier. Also shows vans below minimum, restocks waiting for an address and stock checks due.
 
-**Upgrading a database created before this version:** run `migrations/003_access.sql` and `migrations/004_links.sql` once, then set `ADMIN_KEY`. `TEAM_PIN`, `ADMIN_PIN` and `SESSION_SECRET` are no longer used.
+**On the way** (everyone): shipments to a van or garage. Julia adds them (+ New shipment); a confirmed restock from BrainLog adds one by itself. The receiver taps **Arrived**, corrects what's missing, and only then is the stock moved. Late shipments raise an alert.
+
+**Van routes**: each van's upcoming fairs in order, who is responsible at each, the days between, and handovers when the responsible person changes. Overlapping fairs show in red. Fairs without a van (material by car) are listed separately. Set the van responsible and the **material multiplier** (2 for long fairs like CMT: minimums and restocks double) in the fair form.
+
+**Addresses** (Admin, Julia and Alix): an address book of places that come back (van builder, hotels). They appear as one-tap suggestions when a restock address is confirmed. **Closures** (Admin → Settings): days nothing ships; restocks due then move to the day before and everyone is warned two weeks ahead.
+
+**Upgrading a database created before this version:** run `migrations/003_access.sql`, `migrations/004_links.sql` and `migrations/005_routes_shipments.sql` once, then set `ADMIN_KEY`. `TEAM_PIN`, `ADMIN_PIN` and `SESSION_SECRET` are no longer used.
 
 ## On the phone
 

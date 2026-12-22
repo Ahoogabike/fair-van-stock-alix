@@ -15,6 +15,7 @@ export const KIT_STATUS = [
   { id: 'not_needed', label: 'N/A' },
 ];
 export const CONTACTS = {
+  Daniel: 'Daniel (van captain, orders and buys locally)',
   Julia: 'Julia (marketing ordering)',
   Supply: 'Supply (bikes/technical)',
   Mass: 'Mass (price lists, order forms)',
@@ -44,8 +45,10 @@ export function restockNeeds(state, today = todayISO()) {
     if (!fair || daysBetween(today, fair.start_date) > horizon) continue;
     for (const it of activeItems(state)) {
       if (!it.auto_order || it.type !== 'consumable' || !it.tracked) continue;
-      const { needed, min } = minFor(it, van.id);
-      if (!needed || !min) continue;
+      const { needed, min: baseMin } = minFor(it, van.id);
+      if (!needed || !baseMin) continue;
+      const factor = fairFactor(fair);
+      const min = Math.ceil(baseMin * factor);
       for (const lang of langsFor(it, fair)) {
         const have = qtyAt(state, van.id, it.id, lang);
         if (have >= min) continue;
@@ -53,7 +56,7 @@ export function restockNeeds(state, today = todayISO()) {
         if (home && qtyAt(state, home, it.id, lang) >= min - have) continue;
         const r = state.restockIndex?.[`${van.id}|${it.id}|${lang}`];
         if (r && r.status !== 'awaiting_address') continue;
-        const target = Math.max(min, Number(it.usage_per_fair) || 0);
+        const target = Math.ceil(Math.max(baseMin, Number(it.usage_per_fair) || 0) * factor);
         out.push({ vanId: van.id, fairId: fair.id, itemId: it.id, lang, qty: Math.round((target - have) * 100) / 100 });
       }
     }
@@ -61,53 +64,107 @@ export function restockNeeds(state, today = todayISO()) {
   return out;
 }
 
-// What a person may see. Van responsibles (role rep) only get their own van, their own garage and
-// what concerns them. Used by the server before sending data, so nothing else reaches their phone.
+export const fairFactor = (fair) => Math.max(0.1, Number(fair?.material_factor) || 1);
+
+// Vans a person is responsible for: their usual van plus any van they drive at an upcoming fair
+export function visibleVanIds(fairs, person, today = todayISO()) {
+  const ids = new Set(person?.van_id ? [person.van_id] : []);
+  for (const f of fairs || []) if (f.captain_id === person?.id && f.van_id && f.end_date >= today) ids.add(f.van_id);
+  return [...ids];
+}
+
+// Who is responsible for the van at a fair: the fair's captain, else the van's usual person
+export function captainOf(state, fair) {
+  if (!fair) return null;
+  const people = state.people || [];
+  return people.find((p) => p.id === fair.captain_id) || people.find((p) => p.van_id && p.van_id === fair.van_id) || null;
+}
+
+// A van's upcoming fairs in order, with handovers whenever the responsible person changes
+export function vanRoute(state, vanId, today = todayISO(), limit = 12) {
+  const fairs = upcomingFairs(state, vanId, today).slice(0, limit);
+  const out = [];
+  let prev = null;
+  for (const f of fairs) {
+    const cap = captainOf(state, f);
+    if (prev) {
+      const gap = daysBetween(prev.fair.end_date, f.start_date);
+      const handover = (prev.cap?.id || null) !== (cap?.id || null);
+      out.push({ kind: 'between', from: prev.fair, to: f, gap, handover, fromPerson: prev.cap, toPerson: cap, overlap: gap < 0 });
+    }
+    out.push({ kind: 'fair', fair: f, captain: cap });
+    prev = { fair: f, cap };
+  }
+  return out;
+}
+
+// What a person may see. Van responsibles (role rep) only get the vans they are responsible for,
+// their own garage and what concerns them. Used by the server before sending data.
 export function scopeState(state, person) {
   const people = (state.people || []).map(({ pin_hash, access_key, ...p }) => ({ ...p, has_link: !!access_key }));
   if (!person || person.role !== 'rep') return { ...state, people, scope: { role: person?.role || 'admin' } };
-  const van = person.van_id || null, hold = person.location_id || null;
-  const own = new Set([van, hold].filter(Boolean));
+  const vans = new Set(visibleVanIds(state.fairs, person));
+  const hold = person.location_id || null;
+  const own = new Set([...vans, hold].filter(Boolean));
   return {
     ...state,
-    scope: { role: 'rep', vanId: van, holderId: hold },
+    scope: { role: 'rep', vanIds: [...vans], holderId: hold },
     people: people.map((p) => ({ id: p.id, name: p.name, role: p.role, van_id: p.van_id, location_id: p.location_id })),
-    locations: (state.locations || []).filter((x) => x.kind !== 'van' || x.id === van)
+    locations: (state.locations || []).filter((x) => x.kind !== 'van' || vans.has(x.id))
       .map((x) => (own.has(x.id) ? x : { ...x, address: {}, last_checked: null, odoo_location_id: null, payload_kg: null })),
     stock: (state.stock || []).filter((x) => own.has(x.location_id)),
-    vanKit: (state.vanKit || []).filter((x) => x.van_id === van),
-    fairs: (state.fairs || []).filter((x) => x.van_id === van),
+    vanKit: (state.vanKit || []).filter((x) => vans.has(x.van_id)),
+    fairs: (state.fairs || []).filter((x) => vans.has(x.van_id) || x.captain_id === person.id),
     movements: (state.movements || []).filter((m) => own.has(m.from_id) || own.has(m.to_id)),
-    reports: (state.reports || []).filter((r) => r.van_id === van),
-    restocks: (state.restocks || []).filter((r) => r.van_id === van),
-    notifications: (state.notifications || []).filter((n) => van && n.van_id === van),
+    reports: (state.reports || []).filter((r) => vans.has(r.van_id)),
+    restocks: (state.restocks || []).filter((r) => vans.has(r.van_id)),
+    shipments: (state.shipments || []).filter((x) => own.has(x.to_id) || own.has(x.from_id)),
+    notifications: (state.notifications || []).filter((n) => n.van_id && own.has(n.van_id)),
     settings: Object.fromEntries(Object.entries(state.settings || {}).filter(([k]) => !k.startsWith('odoo_') && !k.endsWith('_notify'))),
     config: { ...(state.config || {}), odooUrl: '' },
   };
 }
 
 // Server-side permission check for changes. Returns an error message, or null when allowed.
-export function denyReason(person, action, body = {}, locKind = () => null) {
+// person.van_ids: the vans this person is responsible for (set by the server from the fairs).
+export function denyReason(person, action, body = {}) {
   if (!person) return 'Log in first';
   const role = person.role;
   if (role === 'admin') return null;
-  const opsOnly = ['fairs', 'locations', 'export', 'cron', 'snooze', 'odoo_test', 'stock_any'];
+  const opsOnly = ['fairs', 'locations', 'addresses', 'shipment', 'export', 'cron', 'snooze', 'odoo_test', 'stock_any'];
   const adminOnly = ['items', 'people', 'settings', 'link'];
   if (adminOnly.includes(action)) return 'Only an admin can change this';
   if (role === 'ops') return null;
   if (opsOnly.includes(action)) return 'Only Julia or an admin can do this';
   // rep
-  const van = person.van_id, hold = person.location_id;
-  const ownVan = (id) => !!id && id === van;
-  if (['kit', 'report', 'restock'].includes(action)) return ownVan(body.vanId) ? null : 'You can only update your own van';
-  if (action === 'stockcheck') return [van, hold].filter(Boolean).includes(body.locationId) ? null : 'You can only count your own van or garage';
+  const vans = person.van_ids || (person.van_id ? [person.van_id] : []);
+  const hold = person.location_id;
+  const ownVan = (id) => !!id && vans.includes(id);
+  const ownLoc = (id) => !!id && (id === hold || vans.includes(id));
+  if (['kit', 'report', 'restock'].includes(action)) return ownVan(body.vanId) ? null : 'You can only update a van you are responsible for';
+  if (action === 'stockcheck') return ownLoc(body.locationId) ? null : 'You can only count your own van or garage';
+  if (action === 'arrive') return ownLoc(body.toId) ? null : 'This shipment is not for you';
   if (action === 'movement') {
     if (body.type === 'swap') return ownVan(body.vanId) ? null : 'You can only swap in your own van';
-    const okFrom = !body.from || body.from === hold || body.from === van || (body.type === 'received' && ['brainlog', 'julia'].includes(body.from));
-    const okTo = body.to === hold || body.to === van || (body.type === 'returned' && ['brainlog', 'brussels'].includes(body.to));
+    const okFrom = !body.from || ownLoc(body.from) || (body.type === 'received' && ['brainlog', 'julia'].includes(body.from));
+    const okTo = ownLoc(body.to) || (body.type === 'returned' && ['brainlog', 'brussels'].includes(body.to));
     return okFrom && okTo ? null : 'You can only log movements for your own van or garage';
   }
   return null;
+}
+
+// Closure periods (e.g. Christmas): [{from, to, label}]
+export function closures(state) {
+  try { const c = JSON.parse(state.settings?.closures || '[]'); return Array.isArray(c) ? c : []; } catch { return []; }
+}
+export function closureAt(state, dateISO) {
+  return closures(state).find((c) => dateISO >= c.from && dateISO <= c.to) || null;
+}
+// A delivery date that falls in a closure moves to the last working day before it
+export function beforeClosures(state, dateISO) {
+  const c = dateISO && closureAt(state, dateISO);
+  if (!c) return dateISO;
+  return new Date(Date.parse(c.from + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
 }
 
 export const isMerch = (name) => MERCH.test(name || '');
@@ -228,8 +285,9 @@ export function computeAlerts(state, today = todayISO()) {
     if (inHorizon) {
       for (const it of activeItems(state)) {
         if (it.type !== 'consumable' || !it.tracked) continue;
-        const { needed, min } = minFor(it, van.id);
-        if (!needed || !min) continue;
+        const { needed, min: baseMin } = minFor(it, van.id);
+        if (!needed || !baseMin) continue;
+        const min = Math.ceil(baseMin * fairFactor(fair));
         for (const lang of langsFor(it, fair)) {
           const have = qtyAt(state, van.id, it.id, lang);
           const homeQty = home ? qtyAt(state, home, it.id, lang) : 0;
@@ -258,7 +316,7 @@ export function computeAlerts(state, today = todayISO()) {
             }
           }
           // Holder rule (per-language print: brochures under 2 boxes etc.), only when the van itself is covered
-          if (it.by_language && have >= min && home && homeQty < min && !holderLowSeen.has(`${home}:${it.id}:${lang}`)) {
+          if (it.by_language && have >= min && home && homeQty < baseMin && !holderLowSeen.has(`${home}:${it.id}:${lang}`)) {
             holderLowSeen.add(`${home}:${it.id}:${lang}`);
             add({ key: `holder:${home}:${it.id}:${lang}`, kind: 'holder_low', severity: 'amber', vanId: van.id,
               fairId: fair.id, itemId: it.id, lang, contact: it.contact, who: it.contact,
@@ -330,6 +388,28 @@ export function computeAlerts(state, today = todayISO()) {
       add({ ...base, key: `restock:${r.id}:sent`, kind: 'restock_sent', severity: 'info', who: 'Julia',
         title: `On order ${r.odoo_name || ''} for ${van?.name}`.replace('  ', ' '), detail: `${base.detail}. Mark delivered when it arrives.` });
     }
+  }
+
+  // Shipments that should have arrived
+  for (const sh of state.shipments || []) {
+    if (sh.status !== 'in_transit' || !sh.eta || sh.eta >= today) continue;
+    const to = state.loc[sh.to_id];
+    const holderPerson = (state.people || []).find((p) => p.location_id === sh.to_id || p.van_id === sh.to_id);
+    add({ key: `shipment:${sh.id}:late`, kind: 'shipment_late', severity: 'amber', vanId: to?.kind === 'van' ? to.id : null, shipmentId: sh.id,
+      who: holderPerson?.name || 'Julia', title: `Shipment to ${to?.name || sh.to_id} not marked as arrived`,
+      detail: `Expected ${sh.eta}. Tap Arrived when it's there, or check with ${sh.sent_by || 'Julia'}.` });
+  }
+
+  // Closures: warn before the office closes while things are still open
+  for (const c of closures(state)) {
+    const until = daysBetween(today, c.from);
+    if (until < 0 || until > 14) continue;
+    const open = alerts.filter((a) => ['reorder', 'ship', 'restock_address', 'kit'].includes(a.kind)).length;
+    if (!open) continue;
+    const last = beforeClosures(state, c.from);
+    add({ key: `closure:${c.from}`, kind: 'closure', severity: until <= 5 ? 'red' : 'amber', who: 'Julia',
+      title: `${c.label || 'Closed'} ${c.from} to ${c.to}: send orders by ${last}`,
+      detail: `${open} open order or packing issue(s). Nothing ships during the closure.` });
   }
 
   // Stock check reminder per holder

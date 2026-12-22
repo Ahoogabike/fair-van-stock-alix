@@ -33,7 +33,9 @@ def insert(table, rows):
 
 # ---------------------------------------------------------------- locations
 locations = [
-    dict(id="brainlog", name="Brainlog", kind="holder", country="BE", sort=1),
+    dict(id="brainlog", name="Brainlog", kind="holder", country="BE", sort=1,
+         address=json.dumps({"name": "Brain E-Log", "street": "1A Boulevard de la Technicité", "zip": "7110",
+                             "city": "Houdeng-Goegnies", "country": "BE"})),
     dict(id="daniel", name="Daniel's garage", kind="holder", country="DE", sort=2),
     dict(id="kara", name="Kara's garage", kind="holder", country="BE", sort=3),
     dict(id="julia", name="Julia (buffer)", kind="holder", country="BE", sort=4),
@@ -47,7 +49,8 @@ locations = [
 people = [
     dict(id="daniel", name="Daniel", role="rep", location_id="daniel", van_id="big-de", notify=0, sort=1),
     dict(id="kara", name="Kara", role="rep", location_id="kara", van_id="small-be", notify=0, sort=2),
-    dict(id="stuart", name="Stuart", role="rep", location_id=None, van_id=None, notify=0, sort=3),
+    dict(id="cara", name="Cara", role="rep", location_id=None, van_id=None, notify=0, sort=3),
+    dict(id="stuart", name="Stuart", role="rep", location_id=None, van_id=None, notify=0, sort=3.5),
     dict(id="mark", name="Mark", role="rep", location_id="mark", van_id="uk", notify=0, sort=4),
     dict(id="julia", name="Julia", role="ops", location_id="julia", van_id=None, notify=1, sort=5),
     dict(id="alix", name="Alix", role="admin", location_id=None, van_id=None, notify=1, sort=6),
@@ -72,37 +75,49 @@ def item(id, name, cat, typ, contact, min_default=None, by_lang=False, unit="pcs
 B, S = "bikes", "Supply"
 item("display-bikes", "Display bikes", B, "kit", S, 1, note="Bike weight is counted per bike in van settings")
 item("test-bikes", "Test bikes", B, "kit", S, 1, note="Bike weight is counted per bike in van settings")
-item("spare-batteries", "Ahooga MAX spare batteries with keys", B, "kit", S, 3, weight=2.5,
+D = "Daniel"
+item("spare-batteries", "Ahooga MAX spare batteries with keys", B, "kit", D, 3, weight=2.5,
      note="Keys stored in Ahooga TravelBag")
-item("chargers", "Chargers", B, "kit", S, 3, weight=0.8)
-item("accessories", "Accessories (carrying handle, Hebie kickstand, extender battery, transport bag, rear rack)",
-     B, "kit", S, 1, weight=8)
-item("vincita-bag", "Vincita bag", B, "kit", S, 1, weight=2)
-item("transport-boxes", "Transport boxes", B, "kit", S, 1, overrides={"big-de": 2}, weight=6,
+item("chargers", "Chargers", B, "kit", D, 3, weight=0.8)
+# Accessories: Julia orders these one by one, so one line each
+item("acc-carrying-handle", "Carrying handle", B, "kit", "Julia", 1, weight=0.3)
+item("acc-kickstand", "Hebie kickstand", B, "kit", "Julia", 1, weight=0.6)
+item("acc-extender-battery", "Extender battery", B, "kit", "Julia", 1, weight=2.5)
+item("acc-rear-rack", "Rear rack", B, "kit", "Julia", 1, weight=1)
+item("acc-transport-bag", "Transport bag", B, "kit", "Julia", 1, weight=1.5)
+item("vincita-bag", "Vincita bag", B, "kit", "Julia", 1, weight=2)
+item("transport-boxes", "Transport boxes", B, "kit", "Julia", 1, overrides={"big-de": 2}, weight=6,
      note="Big Van DE needs 2")
-item("bike-stands", "Bike stands", B, "kit", S, 4, weight=3)
-item("cable-lock", "Cable lock with U-lock", B, "kit", S, 1, weight=2)
-item("tool-kit", "Tool kit (multitool, pump, torque wrench)", B, "kit", S, 1, weight=4)
-item("inner-tubes", "Spare inner tubes", B, "consumable", S, None, weight=0.15)
-item("cleaning-kit", "Cleaning kit (cloths, spray)", B, "consumable", S, None, weight=0.5)
+item("bike-stands", "Bike stands", B, "kit", D, 4, weight=3)
+item("cable-lock", "Cable lock with U-lock", B, "kit", D, 1, weight=2)
+item("tool-kit", "Tool kit (multitool, pump, torque wrench)", B, "kit", D, 1, weight=4)
+item("inner-tubes", "Spare inner tubes", B, "consumable", D, None, weight=0.15)
+item("cleaning-kit", "Cleaning kit (cloths, spray)", B, "consumable", D, None, weight=0.5)
 
 # 2. Stand & Branding (Marketing / Alix)
 M, A = "stand", "Alix"
 item("podiums", "Podiums", M, "kit", A, 3, weight=15)
 item("tv", "TV", M, "kit", A, 1, weight=15)
-item("usb-videos", "USB stick with videos", M, "kit", A, 1, weight=0)
-item("extension-cables", "Extension cables and adapter", M, "kit", A, 1, weight=3)
-item("pos", "Custom colour POS", M, "kit", A, 1, weight=5)
+item("usb-videos", "USB stick with videos", M, "kit", D, 1, weight=0)
+item("extension-cables", "Extension cables and adapter", M, "kit", D, 1, weight=3)
+item("pos", "Custom colour POS", M, "kit", "Mass", 1, weight=5)
 item("table", "Table/desk", M, "kit", A, 1, weight=15)
-item("rollups", "Roll-ups", M, "kit", A, 3, weight=4, note="Max 3 per van")
-item("light-boxes", "Light boxes", M, "kit", A, 1, weight=10)
+item("rollups", "Roll-ups", M, "kit", "Julia", 3, weight=4, note="Max 3 per van")
+item("rollups-testsieger", "Roll-ups Testsieger", M, "kit", "Julia", 0, overrides={"big-de": 2}, weight=4)
+item("light-boxes", "Light boxes (2 m x 2.5 m, double-sided)", M, "kit", A, 1, overrides={"big-de": 3, "small-be": 2},
+     weight=10, note="Big Van: 3 (visuals 1 and 3 doubled). Small Van: 2")
 item("brochure-stands", "Brochure stands", M, "kit", A, 1, weight=5)
+item("podium-cart", "Podium cart (built in: podiums, fridge, 2 bikes)", M, "kit", D, 0, overrides={"big-de": 1},
+     weight=0, note="Heavy: stays in the van, not for supply runs")
+item("transport-cart", "Transport cart (size of a DIY-store cart)", M, "kit", A, 0, overrides={"big-de": 1, "small-be": 1},
+     weight=15, note="For supply runs between van and booth")
+item("vacuum", "Portable vacuum (Dyson)", M, "kit", A, 0, overrides={"big-de": 1, "small-be": 1}, weight=3)
 
 # 3. Marketing & Sales (Julia, price lists Mass)
 K, J = "marketing", "Julia"
-item("tents", "Tents", K, "kit", J, 2, weight=15)
-item("flyers", "Flyers/vouchers (QR lead capture)", K, "consumable", J, 50, weight=0.005)
-item("brochures", "Brochures", K, "consumable", J, 2, by_lang=True, unit="box", box=100, usage=3, weight=5,
+item("tents", "Tent", K, "kit", A, 1, weight=15, note="1 per van")
+item("flyers", "Flyers/vouchers (QR lead capture)", K, "consumable", A, 50, weight=0.005)
+item("brochures", "Brochures", K, "consumable", A, 2, by_lang=True, unit="box", box=100, usage=3, weight=5,
      note="Min 2 boxes per language in the van. ~300 per fair. Box size unclear (~75-150): edit when known",
      odoo={"EN": 7261, "DE": 7262, "FR": 7263, "NL": 7264}, factor=round(100 / 12, 4), odoo_unit="dozens")
 item("catalogues", "Catalogues", K, "consumable", J, None, by_lang=True, weight=0.3)
@@ -110,18 +125,20 @@ item("magazines", "Magazines", K, "consumable", J, 50, by_lang=True, weight=0.1,
      note="Uncertain, may be discontinued")
 item("business-cards", "Business cards", K, "consumable", J, None, tracked=False,
      note="Managed personally per employee")
-item("price-lists", "Dealer price lists", K, "consumable", "Mass", None, weight=0.02, note="Quantity TBD")
-item("order-forms", "Order forms (paper backup)", K, "consumable", "Mass", None, weight=0.01, note="Quantity TBD")
+item("price-lists", "Dealer price lists", K, "consumable", "Mass", None, weight=0.02,
+     note="Per country: Germany list needed for CMT. Quantity TBD")
+item("order-forms", "Order forms (paper backup)", K, "consumable", "Mass", None, weight=0.01,
+     note="Paper dealer order forms, backup for taking orders on the stand. To confirm with Mass. Quantity TBD")
 item("tote-bags", "Tote bags", K, "consumable", J, 50, usage=50, weight=0.06, note="About 1 per 3 brochures",
      odoo={"": 6400}, odoo_unit="units")
-item("stickers-holo", "Holographic stickers", K, "consumable", J, None, weight=0.002, odoo={"": 7251}, odoo_unit="units")
-item("sticker-sheets", "Sticker sheets", K, "consumable", J, None, weight=0.01, odoo={"": 7253}, odoo_unit="units")
+item("stickers-holo", "Holographic stickers", K, "consumable", J, 5, weight=0.002, odoo={"": 7251}, odoo_unit="units")
+item("sticker-sheets", "Sticker sheets", K, "consumable", J, 5, weight=0.01, odoo={"": 7253}, odoo_unit="units")
 item("beers", "Ahooga beers", K, "consumable", J, 48, usage=48, weight=0.55,
      note="2 trays of 24. Only for qualified leads", odoo={"": 7604}, factor=round(1 / 6, 6), odoo_unit="6-packs")
-item("voucher-stamp", "Voucher stamp", K, "kit", J, 1, weight=0.2)
-item("coffee-cups", "Coffee cups", K, "consumable", J, 0, overrides={"big-de": None}, weight=0.005,
+item("voucher-stamp", "Voucher stamp", K, "kit", A, 1, weight=0.2, note="Ask Alix 1 week before the fair")
+item("coffee-cups", "Coffee cups", K, "consumable", D, 0, overrides={"big-de": None}, weight=0.005,
      note="Big Van DE only (coffee machine)")
-item("coffee-capsules", "Coffee capsules (incl. decaf)", K, "consumable", J, 0, overrides={"big-de": None},
+item("coffee-capsules", "Coffee capsules (incl. decaf)", K, "consumable", D, 0, overrides={"big-de": 40},
      weight=0.006, note="Big Van DE only (coffee machine)")
 
 # 4. Stand Tools & Consumables (Julia, buy locally)
@@ -129,7 +146,7 @@ T = "tools"
 for iid, nm in [("gaffer-tape", "Gaffer tape"), ("zip-ties-black", "Zip ties (black)"),
                 ("zip-ties-clear", "Zip ties (transparent)"), ("scissors", "Scissors/cutter"),
                 ("markers", "Marker pens"), ("paper-towels", "Paper towels")]:
-    item(iid, nm, T, "consumable", J, 1, weight=0.3, note="Can be bought locally")
+    item(iid, nm, T, "consumable", D, 1, weight=0.3, note="Can be bought locally")
 
 # ---------------------------------------------------------------- initial van state
 NOW = "2026-12-02T12:00:00Z"
@@ -176,18 +193,42 @@ for r in rows:
         continue
     seen.add(fid)
     fairs.append(dict(id=fid, name=name, start_date=start, end_date=end, city=None, country=country,
-                      languages=json.dumps(LANGS.get(country, ["EN"])), van_id=van_id, status="planned"))
+                      languages=json.dumps(LANGS.get(country, ["EN"])), van_id=van_id, status="planned",
+                      captain_id=None, material_factor=1, address=json.dumps({})))
+
+# Changes agreed in the December emails (van routes thread, CMT packing list)
+FAIR_UPDATES = {
+    "cmt-stuttgart": dict(material_factor=2, city="Stuttgart",
+                          address=json.dumps({"street": "Messepiazza 1", "zip": "70629"})),   # long fair: 96 beers
+    "e-bike-days-dresden": dict(van_id="big-de", captain_id="cara"),
+    "reisen-caravaning-hamburg": dict(van_id="big-de", captain_id="cara"),
+    "abf-hannover-fahrrad": dict(van_id="big-de", captain_id="cara"),
+    "bike-festival-austria-wels": dict(van_id="small-be", captain_id="daniel"),
+    "bike-festival-wien": dict(van_id="small-be", captain_id="daniel"),
+    "free-munich": dict(van_id=None),        # no van: material by car
+    "open-day-schlitzer": dict(van_id=None),
+}
+for f in fairs:
+    for prefix, upd in FAIR_UPDATES.items():
+        if f["id"].startswith(prefix):
+            f.update(upd)
+
+addresses = [
+    dict(id="wood-n-objects", label="Wood n Objects (Axel, van build)", name="Wood n Objects",
+         street="Groß-Zimmerner Str. 14", zip="64354", city="Reinheim", country="DE", phone=None, note=None),
+]
 
 settings = [dict(key=k, value=v) for k, v in {
     "horizon_days": "30", "urgent_days": "7", "stock_check_days": "14", "bike_weight_kg": "20",
     "weight_warn_pct": "90", "weekly_digest": "1",
     "odoo_source_location_id": "60", "odoo_picking_type_id": "", "odoo_parent_partner_id": "",
     "replacement_notify": "julia", "restock_notify": "julia",
+    "closures": json.dumps([{"from": "2026-12-25", "to": "2027-01-03", "label": "Ahooga closed"}]),
 }.items()]
 
 out = ["-- generated by scripts/make_seed.py"]
 for t, rows_ in [("locations", locations), ("people", people), ("items", I), ("van_kit", van_kit),
-                 ("stock", stock), ("fairs", fairs), ("settings", settings)]:
+                 ("stock", stock), ("fairs", fairs), ("addresses", addresses), ("settings", settings)]:
     out += insert(t, rows_)
 print("\n".join(out))
 print(f"-- {len(I)} items, {len(fairs)} fairs", file=sys.stderr)

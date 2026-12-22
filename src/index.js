@@ -1,5 +1,5 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
-import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason } from '../public/logic.js';
+import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf } from '../public/logic.js';
 import { odooReady, createRestockTransfer, testOdoo } from './odoo.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -10,7 +10,8 @@ const now = () => new Date().toISOString();
 const ITEM_COLS = ['id', 'name', 'category', 'type', 'contact', 'by_language', 'unit', 'box_size', 'min_default',
   'min_overrides', 'usage_per_fair', 'weight_kg', 'tracked', 'note', 'archived', 'sort',
   'auto_order', 'odoo_products', 'odoo_factor', 'odoo_pack', 'odoo_unit'];
-const FAIR_COLS = ['id', 'name', 'start_date', 'end_date', 'city', 'country', 'languages', 'van_id', 'status', 'note', 'address'];
+const FAIR_COLS = ['id', 'name', 'start_date', 'end_date', 'city', 'country', 'languages', 'van_id', 'status', 'note', 'address', 'captain_id', 'material_factor'];
+const ADDR_COLS = ['id', 'label', 'name', 'street', 'zip', 'city', 'country', 'phone', 'note'];
 const LOC_COLS = ['id', 'name', 'kind', 'country', 'home_holder_id', 'payload_kg', 'bikes', 'last_checked', 'sort', 'address', 'odoo_location_id'];
 const PEOPLE_COLS = ['id', 'name', 'role', 'location_id', 'van_id', 'email', 'notify', 'sort'];
 
@@ -40,6 +41,11 @@ async function route(req, env, ctx, url, who) {
   const body = m === 'GET' || m === 'DELETE' ? null : await req.json().catch(() => ({}));
   const db = env.DB;
   url.__who = who.id;
+  if (who.role === 'rep') {
+    const fairs = (await db.prepare('SELECT van_id, captain_id, end_date FROM fairs WHERE captain_id = ?').bind(who.id).all()).results;
+    who.van_ids = visibleVanIds(fairs, who);
+  }
+  url.__person = who;
   if (body) { body.by = who.name; }
   const denied = permission(who, p, m, body);
   if (denied) return bad(denied, 403);
@@ -71,7 +77,8 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   if (p === '/api/state' && m === 'GET') {
     const st = await loadState(db, env);
     const who = await db.prepare('SELECT * FROM people WHERE id = ?').bind(url.__who).first();
-    return json({ ...scopeState(st, who), me: who ? { id: who.id, name: who.name, role: who.role, van_id: who.van_id, location_id: who.location_id } : null });
+    const me = who ? { id: who.id, name: who.name, role: who.role, van_id: who.van_id, location_id: who.location_id, van_ids: visibleVanIds(st.fairs, who) } : null;
+    return json({ ...scopeState(st, who), me });
   }
   if (p === '/api/people/link' && m === 'POST') {
     const row = await db.prepare('SELECT access_key FROM people WHERE id = ?').bind(body.id).first();
@@ -88,6 +95,8 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   if (p === '/api/report' && m === 'POST') {
     const r = await postReport(db, body);
     ctx.waitUntil(notify(env, 'report', r.title, r.text));
+    const me = url.__person;
+    if (me?.email) ctx.waitUntil(sendEmail(env, [me.email], `[Fair vans] Your copy: ${r.title}`, r.text + '\n\nThis is a copy of the report you sent.'));
     if (r.replace.length) ctx.waitUntil(notifyReplacement(env, r.replace, body.by));
     return json({ ok: true, id: r.id });
   }
@@ -100,7 +109,26 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   // Restocks: confirm the delivery address → draft Odoo transfer
   let rm;
   if ((rm = p.match(/^\/api\/restocks\/(\d+)\/(confirm|cancel|delivered|reopen)$/)) && m === 'POST') {
-    return json(await restockAction(env, Number(rm[1]), rm[2], body, url.__who));
+    return json(await restockAction(env, Number(rm[1]), rm[2], body, url.__person));
+  }
+  // Shipments: things on their way to a van or garage. Julia creates them; the receiver taps Arrived.
+  if (p === '/api/shipments' && m === 'POST') return json(await createShipment(db, body));
+  if ((rm = p.match(/^\/api\/shipments\/(\d+)\/(arrived|cancel)$/)) && m === 'POST') {
+    const sh = await db.prepare('SELECT * FROM shipments WHERE id = ?').bind(Number(rm[1])).first();
+    if (!sh) throw new Error('Shipment not found');
+    const denied = rm[2] === 'arrived' ? denyReason(url.__person, 'arrive', { toId: sh.to_id }) : denyReason(url.__person, 'shipment');
+    if (denied) return bad(denied, 403);
+    if (rm[2] === 'cancel') {
+      if (sh.status !== 'in_transit') throw new Error('Only a shipment on its way can be cancelled');
+      await db.prepare("UPDATE shipments SET status = 'cancelled', note = COALESCE(?, note) WHERE id = ?").bind(body.note || null, sh.id).run();
+      return json({ ok: true });
+    }
+    return json(await arriveShipment(db, sh, body));
+  }
+  if (p === '/api/addresses' && m === 'PUT') {
+    const a = { ...body };
+    if (!a.id) a.id = slug(a.label || a.name || a.city) + '-' + Math.random().toString(36).slice(2, 6);
+    return json(await upsert(db, 'addresses', ADDR_COLS, a));
   }
   if (p === '/api/odoo/test' && m === 'POST') {
     const st = indexState(await loadState(db, env));
@@ -115,7 +143,7 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   if (p === '/api/locations' && m === 'PUT') return json(await upsert(db, 'locations', LOC_COLS, body));
   if (p === '/api/people' && m === 'PUT') return json(await upsert(db, 'people', PEOPLE_COLS, body));
   let mm;
-  if ((mm = p.match(/^\/api\/(items|fairs|people)\/([^/]+)$/)) && m === 'DELETE') {
+  if ((mm = p.match(/^\/api\/(items|fairs|people|addresses)\/([^/]+)$/)) && m === 'DELETE') {
     const [, table, id] = mm;
     if (table === 'items') await db.prepare('UPDATE items SET archived = 1 WHERE id = ?').bind(id).run();
     else await db.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
@@ -158,7 +186,7 @@ async function route3(req, env, ctx, url, p, m, body, db) {
 // ------------------------------------------------------------------ state
 async function loadState(db, env = {}) {
   const q = (sql) => db.prepare(sql).all().then((r) => r.results);
-  const [people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, settings, restocks] =
+  const [people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, settings, restocks, shipments, addresses] =
     await Promise.all([
       q('SELECT * FROM people ORDER BY sort, name'),
       q('SELECT * FROM locations ORDER BY sort, name'),
@@ -172,7 +200,10 @@ async function loadState(db, env = {}) {
       q('SELECT * FROM alert_state'),
       q('SELECT * FROM settings'),
       q("SELECT * FROM restocks WHERE status IN ('awaiting_address','sent','failed') OR id IN (SELECT id FROM restocks ORDER BY id DESC LIMIT 30) ORDER BY id DESC"),
+      q("SELECT * FROM shipments WHERE status = 'in_transit' OR id IN (SELECT id FROM shipments ORDER BY id DESC LIMIT 40) ORDER BY id DESC"),
+      q('SELECT * FROM addresses ORDER BY label, name'),
     ]);
+  for (const s of shipments) s.lines = safeJSON(s.lines, []);
   for (const i of items) {
     i.min_overrides = safeJSON(i.min_overrides, {});
     i.by_language = !!i.by_language; i.tracked = !!i.tracked; i.archived = !!i.archived;
@@ -185,7 +216,7 @@ async function loadState(db, env = {}) {
   for (const n of notifications) n.read_by = safeJSON(n.read_by, []);
   for (const p of people) p.notify = !!p.notify;
   return {
-    people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, restocks,
+    people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, restocks, shipments, addresses,
     settings: Object.fromEntries(settings.map((s) => [s.key, s.value])),
     config: { odooUrl: env.ODOO_URL || '', odooConnected: odooReady(env), email: !!(env.RESEND_API_KEY && env.MAIL_FROM) },
     serverTime: now(),
@@ -364,6 +395,9 @@ function normFair(b) {
   const o = { ...b };
   if (o.languages && typeof o.languages !== 'string') o.languages = JSON.stringify(o.languages);
   if (!o.end_date) o.end_date = o.start_date;
+  if ('van_id' in o && !o.van_id) o.van_id = null;          // no van: material goes by car
+  if ('captain_id' in o && !o.captain_id) o.captain_id = null;
+  if ('material_factor' in o) o.material_factor = Math.max(0.1, Number(o.material_factor) || 1);
   if (!o.id) o.id = slug(o.name) + '-' + (o.start_date || '').slice(5);
   return o;
 }
@@ -569,7 +603,7 @@ async function syncRestocks(env, ctx) {
       }
     } else {
       const f = st.fair[fairId];
-      const neededBy = f ? new Date(Date.parse(f.start_date) - 2 * 86400000).toISOString().slice(0, 10) : null;
+      const neededBy = f ? beforeClosures(st, new Date(Date.parse(f.start_date) - 2 * 86400000).toISOString().slice(0, 10)) : null;
       stmts.push(db.prepare("INSERT INTO restocks (created_at, updated_at, van_id, fair_id, status, lines, needed_by) VALUES (?, ?, ?, ?, 'awaiting_address', ?, ?)")
         .bind(now(), now(), vanId, fairId, JSON.stringify(lines), neededBy));
       fresh.push({ vanId, fairId, lines });
@@ -591,7 +625,8 @@ async function syncRestocks(env, ctx) {
       '', 'The Odoo transfer is created as soon as someone confirms where the van will be. Open the app: Restocks.',
     ].join('\n');
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, f.vanId).run();
-    const repIds = st.people.filter((p) => p.van_id === f.vanId).map((p) => p.id);
+    const cap = captainOf(st, fair);
+    const repIds = [...st.people.filter((p) => p.van_id === f.vanId).map((p) => p.id), ...(cap ? [cap.id] : [])];
     const to = [...new Set([...(await emailsFor(db, [...repIds, ...String(st.settings.restock_notify || 'julia').split(',')].join(',')))])];
     const send = sendEmail(env, to, `[Fair vans] ${title}`, text);
     if (ctx) ctx.waitUntil(send); else await send;
@@ -599,11 +634,10 @@ async function syncRestocks(env, ctx) {
   return { needs: needs.length, created: fresh.length };
 }
 
-async function restockAction(env, id, action, b, whoId) {
+async function restockAction(env, id, action, b, who) {
   const db = env.DB;
   const r = await db.prepare('SELECT * FROM restocks WHERE id = ?').bind(id).first();
   if (!r) throw new Error('Restock not found');
-  const who = await db.prepare('SELECT * FROM people WHERE id = ?').bind(whoId).first();
   const denied = denyReason(who, 'restock', { vanId: r.van_id });
   if (denied) throw new Error(denied);
   r.lines = safeJSON(r.lines, []);
@@ -620,6 +654,8 @@ async function restockAction(env, id, action, b, whoId) {
   }
   if (action === 'delivered') {
     if (r.status !== 'sent') throw new Error('Only a request that is in Odoo can be marked delivered');
+    const sh = await db.prepare("SELECT * FROM shipments WHERE restock_id = ? AND status = 'in_transit'").bind(id).first();
+    if (sh) return arriveShipment(db, sh, b);
     const stmts = [db.prepare("UPDATE restocks SET status = 'delivered', updated_at = ? WHERE id = ?").bind(now(), id)];
     for (const l of b.lines || r.lines) {
       const q = Number(l.qty);
@@ -646,6 +682,8 @@ async function restockAction(env, id, action, b, whoId) {
     const res = await createRestockTransfer(env, { restock, van, fair, settings: st.settings });
     await db.prepare("UPDATE restocks SET status = 'sent', odoo_picking_id = ?, odoo_name = ?, odoo_partner_id = ?, error = NULL, updated_at = ? WHERE id = ?")
       .bind(res.pickingId, res.name, res.partnerId, now(), id).run();
+    await createShipment(db, { from: 'brainlog', to: r.van_id, lines: lines.map((l) => ({ itemId: l.itemId, lang: l.lang, qty: l.qty })),
+      eta: restock.needed_by, note: `${res.name} · deliver to ${[a.street, a.city].filter(Boolean).join(', ')}`, restockId: id, by });
     const title = `Restock in Odoo: ${res.name} for ${van.name}`;
     const text = `Draft transfer ${res.name} created (BrainLog → ${van.name}). Please check and confirm it in Odoo.\nDeliver to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}\nNeeded by: ${restock.needed_by || 'asap'}\nAddress confirmed by ${by}.`;
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.van_id).run();
@@ -680,11 +718,42 @@ function permission(who, p, m, b) {
     [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
     [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
+    [/^\/api\/shipments\/\d+\//, 'shipment_action'], [/^\/api\/shipments$/, 'shipment'], [/^\/api\/addresses/, 'addresses'],
   ];
   if (m === 'GET' && !p.startsWith('/api/export/')) return null;
   if (p === '/api/notifications/read') return null;
   const hit = map.find(([re]) => re.test(p));
   if (!hit) return null;
-  if (hit[1] === 'restock') return null; // checked in restockAction against the request's van
+  if (hit[1] === 'restock' || hit[1] === 'shipment_action') return null; // checked in the handler against the record
   return denyReason(who, hit[1], { ...(b || {}) });
+}
+
+// ------------------------------------------------------------------ shipments
+async function createShipment(db, b) {
+  const lines = (b.lines || []).map((l) => ({ itemId: l.itemId, lang: l.lang || '', qty: Number(l.qty) })).filter((l) => l.itemId && l.qty > 0);
+  if (!b.to) throw new Error('Where is it going?');
+  if (!lines.length) throw new Error('Add at least one item with a quantity');
+  const r = await db.prepare("INSERT INTO shipments (created_at, from_id, to_id, lines, status, eta, sent_by, note, restock_id) VALUES (?, ?, ?, ?, 'in_transit', ?, ?, ?, ?)")
+    .bind(now(), b.from || null, b.to, JSON.stringify(lines), b.eta || null, b.by || null, b.note || null, b.restockId || null).run();
+  return { ok: true, id: r.meta?.last_row_id };
+}
+
+// Arrival: stock moves from sender to receiver (with the quantities actually received) and a linked restock is closed
+async function arriveShipment(db, sh, b) {
+  if (sh.status !== 'in_transit') throw new Error('This shipment was already closed');
+  const lines = b.lines || safeJSON(sh.lines, []);
+  const stmts = [db.prepare("UPDATE shipments SET status = 'arrived', arrived_at = ?, arrived_by = ?, lines = ? WHERE id = ?")
+    .bind(now(), b.by || null, JSON.stringify(lines), sh.id)];
+  const fromTracked = sh.from_id && ['holder', 'van'].includes(await locKind(db, sh.from_id));
+  const toTracked = ['holder', 'van'].includes(await locKind(db, sh.to_id));
+  for (const l of lines) {
+    const q = Number(l.qty);
+    if (!(q > 0)) continue;
+    if (fromTracked) stmts.push(deltaStmt(db, sh.from_id, l.itemId, l.lang, -q));
+    if (toTracked) stmts.push(deltaStmt(db, sh.to_id, l.itemId, l.lang, q));
+    stmts.push(movStmt(db, { at: b.at, type: 'received', item_id: l.itemId, lang: l.lang, qty: q, from_id: sh.from_id, to_id: sh.to_id, person: b.by, note: `Shipment #${sh.id}${sh.note ? ' · ' + sh.note : ''}` }));
+  }
+  if (sh.restock_id) stmts.push(db.prepare("UPDATE restocks SET status = 'delivered', updated_at = ? WHERE id = ? AND status = 'sent'").bind(now(), sh.restock_id));
+  await db.batch(stmts);
+  return { ok: true };
 }

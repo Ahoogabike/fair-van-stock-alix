@@ -12,6 +12,8 @@ DROP TABLE IF EXISTS alert_state;
 DROP TABLE IF EXISTS settings;
 DROP TABLE IF EXISTS client_ops;
 DROP TABLE IF EXISTS restocks;
+DROP TABLE IF EXISTS shipments;
+DROP TABLE IF EXISTS addresses;
 
 CREATE TABLE people (
   id TEXT PRIMARY KEY,
@@ -93,7 +95,9 @@ CREATE TABLE fairs (
   city TEXT,
   country TEXT,
   languages TEXT NOT NULL DEFAULT '[]', -- JSON array e.g. ["FR","NL"]
-  van_id TEXT,
+  van_id TEXT,                     -- NULL = no van, material goes by car
+  captain_id TEXT,                 -- who drives / is responsible for the van at this fair (NULL = the van's usual person)
+  material_factor REAL NOT NULL DEFAULT 1, -- long fairs need more giveaways: minimums x this
   status TEXT NOT NULL DEFAULT 'planned', -- planned | confirmed | cancelled
   address TEXT NOT NULL DEFAULT '{}',     -- JSON venue address {name, street, zip}
   note TEXT
@@ -167,6 +171,29 @@ CREATE TABLE restocks (
   odoo_partner_id INTEGER,
   error TEXT,
   note TEXT
+);
+
+-- Shipments on their way to a garage or van; stock is added when the receiver taps Arrived
+CREATE TABLE shipments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL,
+  from_id TEXT,                      -- NULL = supplier / other
+  to_id TEXT NOT NULL,
+  lines TEXT NOT NULL DEFAULT '[]',  -- JSON [{itemId, lang, qty}]
+  status TEXT NOT NULL DEFAULT 'in_transit', -- in_transit | arrived | cancelled
+  eta TEXT,
+  sent_by TEXT,
+  note TEXT,
+  restock_id INTEGER,
+  arrived_at TEXT,
+  arrived_by TEXT
+);
+
+-- Address book for deliveries (workshops, venues, hotels)
+CREATE TABLE addresses (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  name TEXT, street TEXT, zip TEXT, city TEXT, country TEXT, phone TEXT, note TEXT
 );
 
 -- Offline sync: requests already applied, so a replayed request is not applied twice
