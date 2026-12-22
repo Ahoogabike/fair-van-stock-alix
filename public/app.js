@@ -2289,32 +2289,6 @@ function odooHint(r) {
   return tips.length ? h('div', { class: 'small', style: 'margin-top:8px' }, tips.join(' '), ' After changing a GitHub secret, run Deploy again.') : null;
 }
 
-// ============================================================ boot
-{
-  const drafts = safeParse(localStorage.getItem('fv_drafts'), {});
-  L = drafts.L || null;
-  R = drafts.R || null;
-  const cached = token ? safeParse(localStorage.getItem('fv_state'), null) : null;
-  if (cached) { loadState(cached); render(); }
-  refresh(!!cached);
-}
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.addEventListener('online', () => { offline = false; flushQueue().then(() => refresh()); });
-window.addEventListener('offline', () => { offline = true; render(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
-setInterval(() => {
-  const r = route().page;
-  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
-  if (QUEUE.length) flushQueue();
-  if (document.visibilityState === 'visible' && !sheetOpen && !typing && !['log', 'report'].includes(r)) refresh();
-}, 60000);
-
-// Photo header from ahooga.bike with a title on top (decorative: the page works without it, e.g. offline)
-function hero(title, sub, photo) {
-  return h('div', { class: 'hero', style: `--photo:url("${PHOTO(photo, 1400)}")` },
-    h('div', null, sub ? h('div', { class: 'hero-sub' }, sub) : null, h('h1', null, title)));
-}
-
 // ============================================================ product photos (only from Odoo, only when it has one)
 const THUMBS = {};   // productId -> object URL | 'none' | Promise
 function productId(it) { const v = Object.values(it?.odoo_products || {}).find((x) => Number(x) > 0); return v ? Number(v) : null; }
@@ -2329,3 +2303,35 @@ function thumb(it) {
   THUMBS[id].then?.(show);
   return img;
 }
+
+// Photo header from ahooga.bike with a title on top (decorative: the page works without it, e.g. offline)
+function hero(title, sub, photo) {
+  return h('div', { class: 'hero', style: `--photo:url("${PHOTO(photo, 1400)}")` },
+    h('div', null, sub ? h('div', { class: 'hero-sub' }, sub) : null, h('h1', null, title)));
+}
+
+// ============================================================ boot
+// Runs after the whole file is loaded, so every helper defined anywhere above or below exists
+// (code that runs straight away while the file loads can't see later definitions).
+function boot() {
+  {
+    const drafts = safeParse(localStorage.getItem('fv_drafts'), {});
+    L = drafts.L || null;
+    R = drafts.R || null;
+    const cached = token ? safeParse(localStorage.getItem('fv_state'), null) : null;
+    if (cached) { loadState(cached); render(); }
+    refresh(!!cached);
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  window.addEventListener('online', () => { offline = false; flushQueue().then(() => refresh()); });
+  window.addEventListener('offline', () => { offline = true; render(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+  setInterval(() => {
+    const r = route().page;
+    const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+    if (QUEUE.length) flushQueue();
+    if (document.visibilityState === 'visible' && !sheetOpen && !typing && !['log', 'report'].includes(r)) refresh();
+  }, 60000);
+
+}
+queueMicrotask(boot);
