@@ -270,3 +270,8 @@ table.packing td:first-child { white-space: normal; min-width: 220px; max-width:
 .route .leg { border-left: 4px dotted var(--grey-3, #bbb); padding: 6px 0 6px 12px; margin-left: 0; font-size: 13px; color: var(--grey-4); }
 .route .leg.hand { border-left: 4px solid var(--yellow, #ffd400); color: var(--black); font-weight: 600; }
 .route .leg.bad { border-left-color: var(--red); color: var(--red); font-weight: 600; }
+
+/* help */
+.helplist { margin: 6px 0 4px; padding-left: 22px; line-height: 1.45; }
+.helplist li { margin: 6px 0; }
+details.help { margin-top: 8px; }

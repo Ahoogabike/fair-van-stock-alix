@@ -231,6 +231,7 @@ function h(tag, props, ...kids) {
   return e;
 }
 const ICONS = {
+  help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   van: '<path d="M2 7h12v9H2zM14 10h4l4 4v2h-8z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
   log: '<path d="M12 5v14M5 12h14"/>',
@@ -375,6 +376,7 @@ function topbar() {
   return h('header', { class: 'topbar' },
     h('a', { class: 'brand', href: '#/' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')),
     h('div', { class: 'spacer' }),
+    h('button', { class: 'chip-btn bell', 'aria-label': 'How to use the app', title: 'How to', onclick: helpSheet }, icon('help')),
     h('a', { class: 'chip-btn bell', href: '#/inbox', 'aria-label': `Inbox, ${n} unread` }, icon('bell'), n ? h('span', { class: 'badge' }, n) : null),
     h('button', { class: 'chip-btn', onclick: () => { if (confirm(`Log out ${myName()}? You'll need your personal link to get back in.${QUEUE.length ? ` ${QUEUE.length} entries still sync in the background.` : ''}`)) logout(); } }, icon('user'), myName()));
 }
@@ -1947,4 +1949,76 @@ function captainHome() {
     alerts.length ? [h('h2', null, `To sort out (${alerts.length})`), alerts.slice(0, 3).map((a) => alertCard(a))] : null,
     mine.length > 1 ? [h('h2', null, 'Your other fairs'), h('div', { class: 'list' }, mine.slice(1).map((x) => h('div', { class: 'li' },
       h('div', { class: 'grow' }, h('div', { class: 'name' }, x.name), h('div', { class: 'sub' }, `${fmtRange(x)} · ${S.loc[x.van_id]?.name || ''}`)))))] : null);
+}
+
+// ============================================================ help: how to, per role
+function helpSheet() {
+  const r = role();
+  const topic = (title, ...steps) => h('details', { class: 'cat help' }, h('summary', null, title),
+    h('ol', { class: 'helplist' }, steps.map((x) => h('li', null, x))));
+  const rep = [
+    topic('Before a fair: check the van',
+      'Open My van. The top shows the next fair and its languages.',
+      '“Short for …” lists what is missing. Load it from your garage or ask Julia.',
+      'Kit (tent, light boxes, carts…): tap the status to change it. Broken or missing emails Julia straight away.'),
+    topic('Log a movement (3 taps)',
+      'Tap Log. Pick what happened: received, loaded into the van, returned, or swapped languages.',
+      'Pick the item and the number, then Save.',
+      'No signal? It is saved on your phone and sent later by itself. The yellow bar shows what is waiting.'),
+    topic('After the fair: send the report',
+      'Tap Report. The fair is already selected.',
+      'For each item: is the minimum still there for the next fair? Yes or No. “Everything else: yes” fills the rest.',
+      'Add broken or missing kit and a note, then Send. You get a copy by email.'),
+    topic('Restocks and deliveries',
+      'When brochures, beer, stickers or tote bags run short, a restock appears on Home.',
+      'Tap Confirm delivery address: where will the van be on that day? Tick the box and confirm. Julia gets the order.',
+      'Deliveries show under On the way (More menu). Tap Arrived when it is there and correct the numbers if something is missing.'),
+    topic('Who drives the van when',
+      'More → Van routes: every fair in order, who is responsible at each, and where the van changes hands.'),
+  ];
+  const ops = [
+    topic('Low stock (what to order)',
+      'Low stock shows every consumable against the fairs coming up.',
+      '“Gap” is what holders and vans together can’t cover: order that from the supplier.'),
+    topic('Restocks from BrainLog',
+      'They are created by themselves when a van runs short before a fair.',
+      'The van responsible confirms the address; you get a draft transfer in Odoo to check and confirm.',
+      'You can also confirm the address yourself from Restocks.'),
+    topic('Send something to a van or garage',
+      'On the way → + New shipment. Pick from, to, items and the expected date.',
+      'The receiver taps Arrived; only then does the stock move.'),
+    topic('Fairs and vans',
+      'Fairs → tap a fair to change dates, van, van responsible (for example Cara or Stuart) and the material multiplier (2 for long fairs).',
+      'Van routes shows the handovers and overlapping fairs in red.'),
+    topic('Addresses, counts, exports',
+      'Admin → Addresses: places that come back, offered when confirming a delivery.',
+      'Stock → Check under a holder to count a garage.',
+      'Every table has Excel and CSV buttons.'),
+  ];
+  const admin = [
+    topic('Packing list',
+      'Packing list: one row per item, one column per van. A number sets the minimum, 0 = not needed in that van, ✓ = needed without minimum.',
+      'Tap an item name for unit, weight, contact and Odoo product.'),
+    topic('People and links',
+      'Admin → People → Create link, then send it by email or WhatsApp. Each person lands in their own view.',
+      'New link switches the old one off (lost phone, forwarded link).'),
+    topic('Settings',
+      'Admin → Settings: alert timing, closures (days nothing ships), who gets emails, Odoo.'),
+  ];
+  const occasionalNoVan = [
+    topic('What is this app?',
+      'It tracks what is in the fair vans.',
+      'You only need it when you are in charge of a van at a fair. Then the van and the fair show up on your home screen.'),
+  ];
+  const list = r === 'rep' ? (occasional() && !myVanIds().length ? occasionalNoVan : rep)
+    : r === 'ops' ? [...ops, ...rep.slice(1, 4)] : [...admin, ...ops];
+  openSheet('How to',
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'Tap a topic.'),
+    list,
+    h('h3', { style: 'margin-top:18px' }, 'Good to know'),
+    h('ul', { class: 'helplist' },
+      h('li', null, 'Your link is your login. Don’t forward it. Lost it? Ask Alix for a new one.'),
+      h('li', null, 'Put the app on your home screen: it then opens like an app, also without signal.'),
+      h('li', null, 'The bell is your inbox: reports, orders and alerts.'),
+      h('li', null, 'Something wrong or unclear? Message Alix.')));
 }
