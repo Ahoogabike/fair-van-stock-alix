@@ -48,9 +48,37 @@ jobs:
             echo "Loading schema and starting data."
             npx wrangler d1 execute "$DB_NAME" --remote --file=schema.sql --yes
             npx wrangler d1 execute "$DB_NAME" --remote --file=seed.sql --yes
+            npx wrangler d1 execute "$DB_NAME" --remote --command "DROP TABLE IF EXISTS _migrations"
+            echo "FRESH=1" >> "$GITHUB_ENV"
           else
             echo "Database already set up: data kept."
           fi
+
+      # Applies new files in migrations/ once each, in order. A database loaded from schema.sql already
+      # contains every migration up to that point, so they are recorded as done without running.
+      - name: Apply new migrations
+        run: |
+          q() { npx wrangler d1 execute "$DB_NAME" --remote --json --command "$1" | jq -r '.[0].results'; }
+          HAS=$(q "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='_migrations'" | jq -r '.[0].n')
+          if [ "$HAS" = "0" ]; then
+            npx wrangler d1 execute "$DB_NAME" --remote --command "CREATE TABLE _migrations (name TEXT PRIMARY KEY, at TEXT)"
+            for f in $(ls migrations/*.sql | sort); do
+              n=$(basename "$f")
+              # schema.sql already covers 002 to 006; newer ones still have to run
+              if [[ "$n" < "007" ]] || [ "$FRESH" = "1" ]; then
+                npx wrangler d1 execute "$DB_NAME" --remote --command "INSERT INTO _migrations VALUES ('$n', datetime('now'))"
+              fi
+            done
+          fi
+          DONE=$(q "SELECT name FROM _migrations" | jq -r '.[].name')
+          for f in $(ls migrations/*.sql | sort); do
+            n=$(basename "$f")
+            if ! grep -qx "$n" <<< "$DONE"; then
+              echo "Applying $n"
+              npx wrangler d1 execute "$DB_NAME" --remote --file="$f" --yes
+              npx wrangler d1 execute "$DB_NAME" --remote --command "INSERT INTO _migrations VALUES ('$n', datetime('now'))"
+            fi
+          done
 
       - run: npx wrangler deploy
 

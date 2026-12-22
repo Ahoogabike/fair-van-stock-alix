@@ -40,7 +40,7 @@ locations = [
     dict(id="cara", name="Cara's garage", kind="holder", country="BE", sort=3),
     dict(id="julia", name="Julia (buffer)", kind="holder", country="BE", sort=4),
     dict(id="mark", name="Mark (UK)", kind="holder", country="UK", sort=5),
-    dict(id="brussels", name="Brussels office", kind="destination", country="BE", sort=6),
+    dict(id="brussels", name="Tanneurs office", kind="holder", country="BE", sort=6),  # id kept from the old Brussels office
     dict(id="big-de", name="Big Van DE", kind="van", country="DE", home_holder_id="daniel", payload_kg=950, bikes=0, sort=10, odoo_location_id=217),  # Not for Sale/MAN TGE Van (2-KFE-920)
     dict(id="small-be", name="Small Van BE", kind="van", country="BE", home_holder_id="cara", payload_kg=None, bikes=0, sort=11, odoo_location_id=176),  # Not for Sale/Pink van (2-HUA-742)
     dict(id="uk", name="New Van UK", kind="van", country="UK", home_holder_id="mark", payload_kg=None, bikes=0, sort=12),

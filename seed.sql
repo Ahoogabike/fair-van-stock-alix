@@ -4,7 +4,7 @@ INSERT INTO locations (id, name, kind, country, sort) VALUES ('daniel', 'Daniel'
 INSERT INTO locations (id, name, kind, country, sort) VALUES ('cara', 'Cara''s garage', 'holder', 'BE', 3);
 INSERT INTO locations (id, name, kind, country, sort) VALUES ('julia', 'Julia (buffer)', 'holder', 'BE', 4);
 INSERT INTO locations (id, name, kind, country, sort) VALUES ('mark', 'Mark (UK)', 'holder', 'UK', 5);
-INSERT INTO locations (id, name, kind, country, sort) VALUES ('brussels', 'Brussels office', 'destination', 'BE', 6);
+INSERT INTO locations (id, name, kind, country, sort) VALUES ('brussels', 'Tanneurs office', 'holder', 'BE', 6);
 INSERT INTO locations (id, name, kind, country, home_holder_id, payload_kg, bikes, sort, odoo_location_id) VALUES ('big-de', 'Big Van DE', 'van', 'DE', 'daniel', 950, 0, 10, 217);
 INSERT INTO locations (id, name, kind, country, home_holder_id, payload_kg, bikes, sort, odoo_location_id) VALUES ('small-be', 'Small Van BE', 'van', 'BE', 'cara', NULL, 0, 11, 176);
 INSERT INTO locations (id, name, kind, country, home_holder_id, payload_kg, bikes, sort) VALUES ('uk', 'New Van UK', 'van', 'UK', 'mark', NULL, 0, 12);

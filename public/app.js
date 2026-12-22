@@ -809,7 +809,7 @@ function logStep3() {
   } else {
     const fromOpts = L.type === 'received' ? [['brainlog', 'Brainlog'], ['julia', 'Julia (buffer)'], ['', 'Supplier / other']]
       : L.type === 'loaded' ? holders : [...holders, ...vans];
-    const toOpts = L.type === 'received' ? holders : L.type === 'loaded' ? vans : [['brainlog', 'Brainlog'], ['brussels', 'Brussels office']];
+    const toOpts = L.type === 'received' ? holders : L.type === 'loaded' ? vans : [['brainlog', 'Brainlog'], ['brussels', 'Tanneurs office']];
     const fairs = L.type === 'loaded' ? upcomingFairs(S, L.to).slice(0, 6) : [];
     fields = [
       it.by_language ? [h('label', { class: 'f' }, 'Language'), langChips(L.lang, (l) => rerender({ lang: l }))] : null,
