@@ -33,7 +33,7 @@ def insert(table, rows):
 
 # ---------------------------------------------------------------- locations
 locations = [
-    dict(id="brainlog", name="Brainlog", kind="holder", country="BE", sort=1,
+    dict(id="brainlog", name="BrainLog", kind="holder", country="BE", sort=1,
          address=json.dumps({"name": "Brain E-Log", "street": "1A Boulevard de la Technicité", "zip": "7110",
                              "city": "Houdeng-Goegnies", "country": "BE"})),
     dict(id="daniel", name="Daniel's garage", kind="holder", country="DE", sort=2),

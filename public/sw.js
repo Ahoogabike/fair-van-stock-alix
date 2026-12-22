@@ -1,5 +1,5 @@
 // Keeps the app shell available offline. Data offline is handled in app.js (cached state + sync queue).
-const CACHE = 'fairvans-v1';
+const CACHE = 'fairvans-v2';
 const SHELL = ['./', 'index.html', 'app.js', 'logic.js', 'styles.css', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
@@ -16,7 +16,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })   // revalidate with the server, so a new version shows on the next open
       .then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
         return res;

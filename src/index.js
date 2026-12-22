@@ -1,5 +1,5 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
-import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct, orderedInfo, fairFactor, qtyAt } from '../public/logic.js';
+import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct, orderedInfo, fairFactor, qtyAt, niceDate } from '../public/logic.js';
 import { odooReady, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
 import { syncFairs } from './fairsync.js';
 
@@ -876,15 +876,6 @@ async function bookUsed(env, vanId, fairId, used, by) {
   }
 }
 
-// "Sat 16 Jan" (year added when it is not within the coming months)
-function niceDate(iso) {
-  if (!iso) return '';
-  const d = new Date(String(iso).slice(0, 10) + 'T12:00:00Z');
-  if (isNaN(d)) return iso;
-  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const far = Math.abs(d - Date.now()) > 300 * 86400000;
-  return `${days[d.getUTCDay()]} ${d.getUTCDate()} ${months[d.getUTCMonth()]}${far ? ' ' + d.getUTCFullYear() : ''}`;
-}
 // "6 boxes of DE brochures", "100 Tote bags"
 function niceQty(it, qty, lang) {
   const name = it?.name || '';

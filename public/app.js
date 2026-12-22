@@ -1,7 +1,7 @@
 import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
-  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, orderedInfo, ITEM_TYPES, typeOf, captainOf, closures, fairFactor,
+  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, orderedInfo, ITEM_TYPES, typeOf, niceDate, niceRange, captainOf, closures, fairFactor,
 } from './logic.js';
 
 // ============================================================ state
@@ -287,16 +287,8 @@ function openSheet(title, ...content) {
 }
 
 // ============================================================ formatting
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-function fmtDate(iso, withDay = true) {
-  if (!iso) return '';
-  const d = new Date(iso.slice(0, 10) + 'T00:00:00Z');
-  return `${withDay ? DAYS[d.getUTCDay()] + ' ' : ''}${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${d.getUTCFullYear() !== new Date().getUTCFullYear() ? ' ' + d.getUTCFullYear() : ''}`;
-}
-function fmtRange(f) {
-  return f.end_date && f.end_date !== f.start_date ? `${fmtDate(f.start_date)} – ${fmtDate(f.end_date, false)}` : fmtDate(f.start_date);
-}
+function fmtDate(iso, withDay = true) { return niceDate(iso, { weekday: withDay }); }
+function fmtRange(f) { return niceRange(f.start_date, f.end_date); }
 function fmtWhen(iso) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -464,8 +456,9 @@ function pickerView() {
 function homeView() {
   if (occasional()) return captainHome();
   const p = person();
-  const mine = myAlerts().filter((a) => a.severity !== 'info');
+  const mine = groupAlerts(myAlerts().filter((a) => a.severity !== 'info'));
   const vans = [...S.vans].sort((a, b) => (isMine(b.id) ? 1 : 0) - (isMine(a.id) ? 1 : 0));
+  const ownVans = vans.filter((v) => isMine(v.id)), otherVans = vans.filter((v) => !isMine(v.id));
   const coming = incoming();
   return h('div', null,
     h('h1', null, `Hi ${p.name}`),
@@ -473,13 +466,14 @@ function homeView() {
     closureBanner(),
     myRestocks().map(restockCard),
     coming.length ? [h('h2', null, `On the way to you (${coming.length})`), coming.map(shipmentCard)] : null,
-    h('div', { class: 'grid2' },
+    ownVans.length ? [h('h2', null, ownVans.length > 1 ? 'Your vans' : 'Your van'), ownVans.map(vanCard)] : null,
+    h('div', { class: 'grid2', style: 'margin-top:12px' },
       h('button', { class: 'bigbtn y', onclick: () => { L = null; go('#/log'); } }, icon('log'), h('span', null, 'Log movement', h('br'), h('small', null, 'Received, loaded, returned'))),
       h('button', { class: 'bigbtn k', onclick: () => { R = null; go('#/report'); } }, icon('report'), h('span', null, 'After-fair report', h('br'), h('small', null, 'Under a minute')))),
     mine.length ? [h('h2', null, `For you (${mine.length})`), mine.slice(0, 3).map((a) => alertCard(a)),
-      mine.length > 3 ? h('a', { class: 'btn ghost block', href: '#/alerts', style: 'margin-top:10px' }, `All ${mine.length} alerts`) : null] : null,
-    h('h2', null, 'Vans'),
-    vans.map(vanCard));
+      mine.length > 3 ? h('a', { class: 'btn ghost block', href: '#/alerts', style: 'margin-top:10px' }, `All ${mine.length} alerts`) : null]
+      : h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'name' }, 'Nothing for you right now. 👌'), h('div', { class: 'small muted' }, 'New alerts show up here and in your inbox.')),
+    otherVans.length ? [h('h2', null, ownVans.length ? 'Other vans' : 'Vans'), otherVans.map(vanCard)] : null);
 }
 
 let installEvt = null;
@@ -538,7 +532,8 @@ function alertCard(a, compact = false) {
     actions.push(h('button', { class: 'btn sm primary', onclick: () => startLog({ type: 'received', itemId: a.itemId, lang: a.lang, qty: a.short, from: donor?.id || 'brainlog', to: S.loc[a.vanId].home_holder_id || a.vanId, step: 3 }) }, 'Log shipment'));
   }
   const canSnooze = role() !== 'rep';
-  if (['reorder', 'load', 'ship'].includes(a.kind) && it && a.vanId) actions.push(h('button', { class: 'btn sm', onclick: () => setOrdered(a.vanId, it, a.lang, true) }, 'Mark as ordered'));
+  if (['reorder', 'ship'].includes(a.kind) && it && a.vanId) actions.push(h('button', { class: 'btn sm', onclick: () => setOrdered(a.vanId, it, a.lang, true) }, 'Mark as ordered'));
+  if (a.kind === 'reorder_group') actions.push(h('button', { class: 'btn sm', onclick: () => orderAll(a) }, 'Mark all as ordered'));
   if (canSnooze && a.kind === 'holder_low') actions.push(h('button', { class: 'btn sm', onclick: () => snooze(a, 7) }, 'Ordered, hide 7 days'));
   if (a.kind === 'kit') actions.push(h('a', { class: 'btn sm primary', href: `#/van/${a.vanId}` }, 'Open checklist'));
   if (a.kind === 'stock_check') {
@@ -550,13 +545,13 @@ function alertCard(a, compact = false) {
   if (rs && a.kind === 'restock_address') actions.push(h('button', { class: 'btn sm primary', onclick: () => restockSheet(rs) }, 'Confirm address'));
   if (rs && a.kind === 'restock_failed') actions.push(h('button', { class: 'btn sm primary', onclick: () => act(() => api(`/api/restocks/${rs.id}/reopen`, 'POST', { by: myName() })).then(() => restockSheet(S.restocks.find((x) => x.id === rs.id))) }, 'Fix and retry'));
   if (rs && a.kind === 'restock_sent') actions.push(h('button', { class: 'btn sm primary', onclick: () => deliveredSheet(rs) }, 'Mark delivered'), odooLink(rs));
-  if (canSnooze && !['stock_check', 'restock_address', 'restock_sent'].includes(a.kind)) actions.push(h('button', { class: 'btn sm ghost', onclick: () => snooze(a, 3) }, 'Snooze 3 days'));
+  if (canSnooze && !['stock_check', 'restock_address', 'restock_sent', 'reorder_group'].includes(a.kind)) actions.push(h('button', { class: 'btn sm ghost', onclick: () => snooze(a, 3) }, 'Snooze 3 days'));
   return h('div', { class: `card alert ${a.severity}${compact ? ' compact' : ''}` },
     h('div', { class: 'row' }, h('div', { class: 'title grow' }, a.title), compact ? null : sevPill(a.severity)),
     a.detail ? h('div', { class: 'detail' }, a.detail) : null,
     compact && ['load', 'restock_address', 'restock_sent'].includes(a.kind) ? h('div', { class: 'row wrap', style: 'margin-top:8px' }, actions.slice(0, 2)) : null,
     h('div', { class: 'row wrap', style: 'margin-top:10px' },
-      a.who ? h('span', { class: 'pill y' }, `→ ${CONTACTS[a.who] || a.who}`) : null,
+      a.who ? h('span', { class: 'pill y' }, `→ ${whoLabel(a.who)}`) : null,
       it?.note && !compact ? h('span', { class: 'pill info' }, it.note.length > 40 ? it.note.slice(0, 40) + '…' : it.note) : null),
     compact ? null : h('div', { class: 'row wrap', style: 'margin-top:10px' }, actions));
 }
@@ -577,13 +572,13 @@ function alertsView() {
     h('h1', null, 'Alerts'),
     h('div', { class: 'chips' }, filters.map(([id, label]) => h('button', { class: ui.alertsFilter === id ? 'on' : '', onclick: () => { ui.alertsFilter = id; render(); } }, label))),
     list.length ? groups.map(([s, label]) => {
-      const g = list.filter((a) => a.severity === s);
+      const g = groupAlerts(list.filter((a) => a.severity === s));
       return g.length ? [h('h2', null, `${label} (${g.length})`), g.map((a) => alertCard(a))] : null;
     }) : h('div', { class: 'empty' }, 'Nothing to fix. 👌'),
     snoozed.length ? [h('h2', null, h('button', { class: 'btn sm ghost', onclick: () => { ui.showSnoozed = !ui.showSnoozed; render(); } }, `${ui.showSnoozed ? 'Hide' : 'Show'} ${snoozed.length} snoozed`)),
       ui.showSnoozed ? snoozed.map((a) => h('div', { class: 'card alert' }, h('div', { class: 'row' }, h('div', { class: 'title grow' }, a.title),
         h('button', { class: 'btn sm', onclick: () => snooze(a, 0) }, 'Unsnooze')))) : null] : null,
-    p ? null : null);
+  );
 }
 
 // ============================================================ van checklist
@@ -614,20 +609,25 @@ function vanView(arg) {
     f && short.length ? h('details', { class: 'cat', open: short.length <= 3 || ui.shortOpen, ontoggle: (e) => (ui.shortOpen = e.target.open) },
       h('summary', null, `Short for ${f.name}`, h('span', { class: `pill ${short.some((a) => a.severity === 'red') ? 'red' : 'amber'}` }, short.length)), short.map((a) => alertCard(a, true)))
       : f ? h('div', { class: 'card', style: 'margin-top:12px' }, readyPill(f, short, false), daysBetween(todayISO(), f.start_date) > setting(S, 'horizon_days', 30) ? ` Shortage alerts start ${setting(S, 'horizon_days', 30)} days before the fair.` : ' Nothing short for the next fair.') : null,
-    h('label', { class: 'check', style: 'margin-top:10px' }, h('input', { type: 'checkbox', checked: ui.showNotNeeded, onchange: (e) => { ui.showNotNeeded = e.target.checked; render(); } }), 'Show items not needed in this van'),
-    CATEGORIES.map((cat) => {
-      const rows = items.filter((i) => i.category === cat.id).map((it) => (it.type === 'kit' ? kitRow(van, it) : consRows(van, it, f))).flat().filter(Boolean);
-      if (!rows.length) return null;
-      const d = h('details', { class: 'cat', open: openCats.has(cat.id) }, h('summary', null, cat.name), h('div', { class: 'list' }, rows));
-      d.addEventListener('toggle', () => (d.open ? openCats.add(cat.id) : openCats.delete(cat.id)));
-      return d;
-    }));
+    h('div', { class: 'chips', style: 'margin-top:14px' },
+      [[false, 'Everything'], [true, 'Still to do']].map(([v, l]) => h('button', { class: !!ui.todoOnly === v ? 'on' : '', onclick: () => { ui.todoOnly = v; render(); } }, l))),
+    h('label', { class: 'check', style: 'margin-top:6px' }, h('input', { type: 'checkbox', checked: ui.showNotNeeded, onchange: (e) => { ui.showNotNeeded = e.target.checked; render(); } }), 'Show items not needed in this van'),
+    (() => {
+      const cats = CATEGORIES.map((cat) => {
+        const rows = items.filter((i) => i.category === cat.id).map((it) => (it.type === 'kit' ? kitRow(van, it) : consRows(van, it, f))).flat().filter(Boolean);
+        if (!rows.length) return null;
+        const d = h('details', { class: 'cat', open: ui.todoOnly || openCats.has(cat.id) }, h('summary', null, cat.name, h('span', { class: 'small muted', style: 'margin-left:8px;font-weight:600' }, rows.length)), h('div', { class: 'list' }, rows));
+        d.addEventListener('toggle', () => (d.open ? openCats.add(cat.id) : openCats.delete(cat.id)));
+        return d;
+      }).filter(Boolean);
+      return cats.length ? cats : h('div', { class: 'card', style: 'margin-top:12px' }, h('div', { class: 'name' }, 'All packed for the next fair. 🎉'), h('div', { class: 'small muted' }, 'Switch to Everything to see the full list.'));
+    })());
 }
-
 function kitRow(van, it) {
   const m = minFor(it, van.id);
   const k = kitStatus(S, van.id, it.id);
   if (!m.needed && !ui.showNotNeeded && k.status !== 'packed') return null;
+  if (ui.todoOnly && ['packed', 'not_needed'].includes(k.status)) return null;
   const setStatus = (status) => {
     const next = k.status === status ? 'not_packed' : status;
     const row = { van_id: van.id, item_id: it.id, status: next, count: k.count ?? null };
@@ -663,6 +663,7 @@ function consRows(van, it, fair) {
     if (!m.needed && !have && !ui.showNotNeeded) return null;
     const needed = it.by_language ? (fair?.languages || []).includes(lang) : true;
     const cls = m.min === null || !m.needed || !needed ? 'unset' : have >= m.min ? 'ok' : 'low';
+    if (ui.todoOnly && cls !== 'low') return null;
     const o = orderedInfo(S, van.id, it.id, lang);
     return h('div', { class: 'li tap', onclick: () => consSheet(van.id, it, lang) },
       h('div', { class: 'grow' },
@@ -700,7 +701,7 @@ function stepper(input, it) {
 const MOVE_TYPES = [
   ['received', 'Received', 'Shipment arrived at a holder'],
   ['loaded', 'Loaded', 'From a holder into a van'],
-  ['returned', 'Returned', 'Back to Brainlog / Brussels'],
+  ['returned', 'Returned', 'Back to BrainLog or the Tanneurs office'],
   ['swap', 'Language swap', 'At a van handover'],
 ];
 
@@ -808,9 +809,9 @@ function logStep3() {
       h('label', { class: 'f' }, 'Into the van'), langChips(L.inLang, (l) => rerender({ inLang: l })), avail(L.holderId, L.inLang), h('div', { style: 'margin-top:8px' }, stepper(inQty, it)),
     ];
   } else {
-    const fromOpts = L.type === 'received' ? [['brainlog', 'Brainlog'], ['julia', 'Julia (buffer)'], ['', 'Supplier / other']]
+    const fromOpts = L.type === 'received' ? [['brainlog', 'BrainLog'], ['julia', 'Julia (buffer)'], ['', 'Supplier / other']]
       : L.type === 'loaded' ? holders : [...holders, ...vans];
-    const toOpts = L.type === 'received' ? holders : L.type === 'loaded' ? vans : [['brainlog', 'Brainlog'], ['brussels', 'Tanneurs office']];
+    const toOpts = L.type === 'received' ? holders : L.type === 'loaded' ? vans : [['brainlog', 'BrainLog'], ['brussels', 'Tanneurs office']];
     const fairs = L.type === 'loaded' ? upcomingFairs(S, L.to).slice(0, 6) : [];
     fields = [
       it.by_language ? [h('label', { class: 'f' }, 'Language'), langChips(L.lang, (l) => rerender({ lang: l }))] : null,
@@ -859,7 +860,7 @@ function reportLines(vanId, fair) {
     let langs = it.by_language ? [...new Set([...(fair?.languages || []), ...LANGS.filter((l) => qtyAt(S, vanId, it.id, l) > 0)])] : [''];
     for (const lang of langs) out.push({ it, lang, min: m.min, key: `${it.id}|${lang}` });
   }
-  return out;
+  return out.sort((a, b) => (b.min ? 1 : 0) - (a.min ? 1 : 0));   // items with a minimum first, "any left?" ones last
 }
 
 function reportView() {
@@ -1357,9 +1358,9 @@ function dashboardView() {
             short.length > 5 ? h('div', { class: 'small muted', style: 'margin-top:4px' }, `+ ${short.length - 5} more`) : null) : f ? h('div', { style: 'margin-top:10px' }, readyPill(f, short, false)) : null);
       }),
       h('div', { class: 'card c8' }, h('div', { class: 'row' }, h('h3', { class: 'grow' }, `Open alerts (${ALERTS.length})`), h('a', { class: 'small', href: '#/alerts' }, 'All alerts')),
-        ALERTS.length ? h('div', { class: 'list', style: 'margin-top:8px' }, ALERTS.slice(0, 12).map((a) => h('div', { class: 'li' },
+        ALERTS.length ? h('div', { class: 'list', style: 'margin-top:8px' }, groupAlerts(ALERTS).slice(0, 12).map((a) => h('div', { class: 'li tap', onclick: () => go(a.vanId ? `#/van/${a.vanId}` : '#/alerts') },
           sevPill(a.severity), h('div', { class: 'grow' }, h('div', { class: 'name' }, a.title), a.detail ? h('div', { class: 'sub' }, a.detail) : null),
-          a.who ? h('span', { class: 'pill y' }, a.who) : null))) : h('div', { class: 'empty' }, 'Nothing open')),
+          a.who ? h('span', { class: 'pill y' }, whoLabel(a.who)) : null))) : h('div', { class: 'empty' }, 'Nothing open')),
       h('div', { class: 'card c4' }, h('h3', null, 'Stock holders'),
         h('div', { class: 'list', style: 'margin-top:8px' }, S.holders.map((x) => {
           const age = x.last_checked ? daysBetween(x.last_checked.slice(0, 10), today) : null;
@@ -2265,3 +2266,28 @@ async function syncTracker() {
       r.text ? h('pre', { class: 'small', style: 'white-space:pre-wrap;font-family:inherit' }, r.text) : h('p', null, 'Everything already matches. 👌'));
   } catch (e) { toast(e.message, true); }
 }
+
+// ============================================================ grouped alerts: many small "order" lines for one van become one card
+function groupAlerts(list) {
+  const groups = {};
+  for (const a of list) if (a.kind === 'reorder') (groups[`${a.vanId}|${a.who}|${a.fairId}`] ||= []).push(a);
+  const out = [], done = new Set();
+  for (const a of list) {
+    if (a.kind !== 'reorder') { out.push(a); continue; }
+    const k = `${a.vanId}|${a.who}|${a.fairId}`;
+    const g = groups[k];
+    if (g.length < 3) { out.push(a); continue; }
+    if (done.has(k)) continue;
+    done.add(k);
+    const fair = S.fair[a.fairId], van = S.loc[a.vanId];
+    out.push({ kind: 'reorder_group', key: 'grp:' + k, severity: g.some((x) => x.severity === 'red') ? 'red' : 'amber', vanId: a.vanId, fairId: a.fairId, who: a.who, items: g,
+      title: `Order ${g.length} things for ${van?.name}${fair ? ` before ${fair.name}` : ''}`,
+      detail: g.map((x) => `${fmtQ(S.item[x.itemId], x.short)} ${S.item[x.itemId]?.name || x.itemId}${x.lang ? ' ' + x.lang : ''}`).join(' · ') });
+  }
+  return out;
+}
+async function orderAll(g) {
+  if (!navigator.onLine) return toast('Needs signal', true);
+  await act(async () => { for (const a of g.items) await api('/api/ordered', 'POST', { vanId: a.vanId, itemId: a.itemId, lang: a.lang || '', ordered: true, by: myName() }); }, `${g.items.length} items marked as ordered`);
+}
+const whoLabel = (who) => (who && who === person()?.name ? 'You' : CONTACTS[who] || who);

@@ -8,6 +8,23 @@ export const CATEGORIES = [
   { id: 'marketing', name: 'Marketing & Sales' },
   { id: 'tools', name: 'Stand Tools & Consumables' },
 ];
+// Dates people read: "Sat 16 Jan", the year only when it is not within the coming months
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function niceDate(iso, { weekday = true } = {}) {
+  if (!iso) return '';
+  const d = new Date(String(iso).slice(0, 10) + 'T12:00:00Z');
+  if (isNaN(d)) return String(iso);
+  const far = Math.abs(d - Date.now()) > 300 * 86400000;
+  return `${weekday ? WD[d.getUTCDay()] + ' ' : ''}${d.getUTCDate()} ${MO[d.getUTCMonth()]}${far ? ' ' + d.getUTCFullYear() : ''}`;
+}
+// "Sat 16 – Mon 18 Jan", "Fri 30 Jan – Sun 1 Feb"
+export function niceRange(start, end) {
+  if (!end || end === start) return niceDate(start);
+  const a = new Date(start + 'T12:00:00Z'), b = new Date(end + 'T12:00:00Z');
+  if (a.getUTCMonth() === b.getUTCMonth() && a.getUTCFullYear() === b.getUTCFullYear()) return `${WD[a.getUTCDay()]} ${a.getUTCDate()} – ${niceDate(end)}`;
+  return `${niceDate(start)} – ${niceDate(end)}`;
+}
+
 export const DEFAULT_CATEGORIES = CATEGORIES.map((c) => ({ ...c }));
 // Categories can be renamed, added and reordered (settings key "categories"). Updated in place so every view follows.
 export function applyCategories(settings) {
@@ -65,7 +82,7 @@ export function orderedInfo(state, vanId, itemId, lang = '') {
   const r = (state.restocks || []).find((x) => x.van_id === vanId && x.status === 'sent' && (x.lines || []).some((l) => l.itemId === itemId && (l.lang || '') === (lang || '')));
   if (r) return { how: 'odoo', by: r.confirmed_by, at: r.confirmed_at, note: r.odoo_name };
   const sh = (state.shipments || []).find((x) => x.to_id === vanId && x.status === 'in_transit' && (x.lines || []).some((l) => l.itemId === itemId && (l.lang || '') === (lang || '')));
-  if (sh) return { how: 'shipment', by: sh.sent_by, at: sh.created_at, note: sh.eta ? `expected ${sh.eta}` : null };
+  if (sh) return { how: 'shipment', by: sh.sent_by, at: sh.created_at, note: sh.eta ? `expected ${niceDate(sh.eta)}` : null };
   return null;
 }
 
@@ -227,7 +244,7 @@ export function beforeClosures(state, dateISO) {
 }
 
 export const isMerch = (name) => MERCH.test(name || '');
-export const MERCH_NOTE = 'Dealer merch, keep at Brainlog.';
+export const MERCH_NOTE = 'Dealer merch, keep at BrainLog.';
 
 export function setting(state, key, fallback) {
   const v = state.settings?.[key];
@@ -393,12 +410,12 @@ export function computeAlerts(state, today = todayISO()) {
               if (donor) {
                 add({ ...base, key: `ship:${van.id}:${it.id}:${lang}`, kind: 'ship', severity: sev,
                   title: `Ship ${fmtQty(it, short)} ${label} to ${home ? state.loc[home].name : van.name}`,
-                  detail: `${donor.name} has ${fmtQty(it, qtyAt(state, donor.id, it.id, lang))}. Needed for ${fair.name}`,
+                  detail: `${donor.name} has ${fmtQty(it, qtyAt(state, donor.id, it.id, lang))}. Needed for ${fair.name} (${niceDate(fair.start_date)})`,
                   who: 'Julia' });
               } else {
                 add({ ...base, key: `reorder:${van.id}:${it.id}:${lang}`, kind: 'reorder', severity: 'red',
-                  title: `Reorder ${label}: ${van.name} is ${fmtQty(it, short)} short`,
-                  detail: `No holder has enough. Needed for ${fair.name}`, who: it.contact });
+                  title: `Order ${fmtQty(it, short)} ${label} for ${van.name}`,
+                  detail: `Not enough in any garage or at BrainLog. Needed for ${fair.name} (${niceDate(fair.start_date)})`, who: it.contact });
               }
             }
           }
@@ -452,7 +469,7 @@ export function computeAlerts(state, today = todayISO()) {
         const a = up[i], b = up[j];
         if (b.start_date > a.end_date) break;
         add({ key: `conflict:${a.id}:${b.id}`, kind: 'conflict', severity: 'amber', vanId: van.id, who: 'Julia',
-          title: `${van.name} double-booked`, detail: `${a.name} (${a.start_date}) overlaps ${b.name} (${b.start_date})` });
+          title: `${van.name} double-booked`, detail: `${a.name} (${niceDate(a.start_date)}) overlaps ${b.name} (${niceDate(b.start_date)})` });
       }
     }
   }
@@ -473,7 +490,7 @@ export function computeAlerts(state, today = todayISO()) {
         title: `Odoo transfer failed for ${van?.name}`, detail: `${r.error || 'Unknown error'} · ${lines}` });
     } else {
       add({ ...base, key: `restock:${r.id}:sent`, kind: 'restock_sent', severity: 'info', who: 'Julia',
-        title: `On order ${r.odoo_name || ''} for ${van?.name}`.replace('  ', ' '), detail: `${base.detail}. Mark delivered when it arrives.` });
+        title: `On its way from BrainLog to ${van?.name}${r.odoo_name ? ` (${r.odoo_name})` : ''}`, detail: `${base.detail}. Tap Arrived when it is there.` });
     }
   }
 
@@ -483,8 +500,8 @@ export function computeAlerts(state, today = todayISO()) {
     const to = state.loc[sh.to_id];
     const holderPerson = (state.people || []).find((p) => p.location_id === sh.to_id || p.van_id === sh.to_id);
     add({ key: `shipment:${sh.id}:late`, kind: 'shipment_late', severity: 'amber', vanId: to?.kind === 'van' ? to.id : null, shipmentId: sh.id,
-      who: holderPerson?.name || 'Julia', title: `Shipment to ${to?.name || sh.to_id} not marked as arrived`,
-      detail: `Expected ${sh.eta}. Tap Arrived when it's there, or check with ${sh.sent_by || 'Julia'}.` });
+      who: holderPerson?.name || 'Julia', title: `Has the shipment to ${to?.name || sh.to_id} arrived?`,
+      detail: `Expected ${niceDate(sh.eta)}. Tap Arrived when it's there, or check with ${sh.sent_by || 'Julia'}.` });
   }
 
   // Closures: warn before the office closes while things are still open
@@ -495,7 +512,7 @@ export function computeAlerts(state, today = todayISO()) {
     if (!open) continue;
     const last = beforeClosures(state, c.from);
     add({ key: `closure:${c.from}`, kind: 'closure', severity: until <= 5 ? 'red' : 'amber', who: 'Julia',
-      title: `${c.label || 'Closed'} ${c.from} to ${c.to}: send orders by ${last}`,
+      title: `${c.label || 'Closed'} ${niceDate(c.from)} to ${niceDate(c.to)}: send orders by ${niceDate(last)}`,
       detail: `${open} open order or packing issue(s). Nothing ships during the closure.` });
   }
 
