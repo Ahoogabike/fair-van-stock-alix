@@ -1581,11 +1581,16 @@ function addressSheet(x) {
 
 function adminPeople() {
   return h('div', null,
-    h('p', { class: 'small muted' }, 'Each person opens the app from their own link and lands in their view: van responsibles only see their van. Treat a link like a key: send it only to that person. “New link” in their card switches the old one off. People with “Notify” and an email get reports, alerts and the digest by email.'),
+    h('p', { class: 'small muted' }, 'Each person opens the app from their own link and lands in their view: van responsibles only see their van. Treat a link like a key: send it only to that person. Lost phone, forwarded link or someone locked out? “New link” switches the old one off and gives you a fresh one to send. People with “Notify” and an email get reports, alerts and the digest by email.'),
     h('div', { class: 'list' }, S.people.map((p) => h('div', { class: 'li tap', onclick: () => personSheet(p) },
       h('div', { class: 'grow' }, h('div', { class: 'name' }, p.name, p.notify ? h('span', { class: 'pill y', style: 'margin-left:6px' }, 'Notify') : null),
         h('div', { class: 'sub' }, [ROLE_LABEL[p.role] || p.role, p.location_id ? locName(p.location_id) : null, p.van_id ? locName(p.van_id) : null, p.email].filter(Boolean).join(' · '))),
-      h('button', { class: 'btn sm', onclick: (e) => { e.stopPropagation(); copyLink(p, false); } }, p.has_link ? 'Copy link' : 'Create link'),
+      h('div', { class: 'row', style: 'gap:6px;flex:none' },
+        h('button', { class: 'btn sm', onclick: (e) => { e.stopPropagation(); copyLink(p, false); } }, p.has_link ? 'Copy link' : 'Create link'),
+        p.has_link ? h('button', { class: 'btn sm ghost', title: 'Switches the old link off and makes a new one', onclick: (e) => {
+          e.stopPropagation();
+          if (confirm(`Make a new link for ${p.name}? Their old link stops working straight away, on every phone.`)) copyLink(p, true);
+        } }, 'New link') : null),
       h('span', { class: 'muted' }, '›')))),
     h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: () => personSheet(null) }, '+ Add person'));
 }
