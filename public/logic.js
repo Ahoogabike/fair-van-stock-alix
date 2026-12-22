@@ -141,9 +141,11 @@ export function restockNeeds(state, today = todayISO()) {
 
 export const fairFactor = (fair) => Math.max(0.1, Number(fair?.material_factor) || 1);
 
-// Vans a person is responsible for: their usual van plus any van they drive at an upcoming fair
+// Vans a person sees: someone with their own van sees only that van, even when they are captain of
+// another van at a fair. Only people without a van (occasional captains like Stuart) get the vans they drive.
 export function visibleVanIds(fairs, person, today = todayISO()) {
-  const ids = new Set(person?.van_id ? [person.van_id] : []);
+  if (person?.van_id) return [person.van_id];
+  const ids = new Set();
   for (const f of fairs || []) if (f.captain_id === person?.id && f.van_id && f.end_date >= today) ids.add(f.van_id);
   return [...ids];
 }
