@@ -1,4 +1,5 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
+import { withConnections, connectionsView, saveConnections, mailVia, mailSender, sendViaGraph } from './connections.js';
 import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct, orderedInfo, fairFactor, qtyAt, niceDate } from '../public/logic.js';
 import { odoo, odooReady, odooTarget, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
 import { syncFairs } from './fairsync.js';
@@ -22,6 +23,7 @@ export default {
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       const p = url.pathname.replace(/\/+$/, '');
+      env = await withConnections(env);
       const who = await authPerson(env, request);
       if (!who) return bad('This link is not valid (any more). Ask Alix for your personal link.', 401);
       return await route(request, env, ctx, url, who);
@@ -33,6 +35,7 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
+      env = await withConnections(env);
       // Fair tracker first, so alerts see the latest dates and vans. A failure never blocks the alert check.
       if (String((await env.DB.prepare("SELECT value FROM settings WHERE key = 'fair_sync'").first())?.value ?? '1') !== '0') {
         try { await syncFairs(env); } catch (e) { console.error('fair sync', e); }
@@ -153,6 +156,22 @@ async function route3(req, env, ctx, url, p, m, body, db) {
     const a = { ...body };
     if (!a.id) a.id = slug(a.label || a.name || a.city) + '-' + Math.random().toString(36).slice(2, 6);
     return json(await upsert(db, 'addresses', ADDR_COLS, a));
+  }
+  if (p === '/api/connections' && m === 'GET') {
+    if (url.__person?.role !== 'admin') return bad('Only an admin can see connections', 403);
+    return json(connectionsView(env));
+  }
+  if (p === '/api/connections' && m === 'PUT') {
+    await saveConnections(env, body, url.__person?.name);
+    return json(connectionsView(await withConnections(env)));
+  }
+  if (p === '/api/mail/test' && m === 'POST') {
+    const me = await db.prepare('SELECT name, email FROM people WHERE id = ?').bind(url.__who).first();
+    const to = String(body.to || me?.email || '').trim();
+    if (!to) throw new Error('Add your email under People first, or type an address');
+    if (!mailVia(env)) return json({ sent: false, error: 'No email connection is set up yet.' });
+    const r = await sendEmail(env, [{ email: to, name: me?.name }], 'Test email', 'This is a test from the Fair vans app. If you can read this, email works.');
+    return json({ ...r, to });
   }
   if (p === '/api/odoo/test' && m === 'POST') {
     const st = indexState(await loadState(db, env));
@@ -281,7 +300,7 @@ async function loadState(db, env = {}) {
   return {
     people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, restocks, shipments, addresses, ordered,
     settings: Object.fromEntries(settings.map((s) => [s.key, s.value])),
-    config: { odooUrl: env.ODOO_URL || '', odooConnected: odooReady(env), email: !!(env.RESEND_API_KEY && env.MAIL_FROM) },
+    config: { odooUrl: env.ODOO_URL || '', odooConnected: odooReady(env), email: !!mailVia(env), mailVia: mailVia(env), mailSender: mailVia(env) === 'outlook' ? mailSender(env) : (env.MAIL_FROM || '') },
     serverTime: now(),
   };
 }
@@ -545,20 +564,27 @@ async function recipients(db) {
 async function sendEmail(env, to, subject, text) {
   const seen = new Set();
   const list = (to || []).map((x) => (typeof x === 'string' ? { email: x } : x)).filter((x) => x?.email && !seen.has(x.email.toLowerCase()) && seen.add(x.email.toLowerCase()));
-  if (!env.RESEND_API_KEY || !env.MAIL_FROM || !list.length) return { sent: false };
-  let ok = true;
+  const via = mailVia(env);
+  if (!via || !list.length) return { sent: false };
+  let ok = true, error = null;
   for (const r of list) {
     const first = (r.name || '').split(/\s+/)[0];
     const body = [`Hi${first ? ' ' + first : ''},`, '', text, '', env.APP_URL ? `Open the app: ${env.APP_URL}` : null, '', 'Cheers,', 'Alix', '', '(Sent automatically by the Ahooga Fair vans app.)']
       .filter((l) => l !== null).join('\n');
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: env.MAIL_FROM, to: [r.email], subject: `Fair vans · ${subject}`, text: body }),
-    });
-    if (!res.ok) { ok = false; console.error('email failed', res.status, await res.text()); }
+    const subj = `Fair vans · ${subject}`;
+    try {
+      if (via === 'outlook') await sendViaGraph(env, r.email, subj, body);
+      else {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ from: env.MAIL_FROM, to: [r.email], subject: subj, text: body }),
+        });
+        if (!res.ok) throw new Error(`Resend HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      }
+    } catch (e) { ok = false; error = e.message; console.error('email failed', e.message); }
   }
-  return { sent: ok };
+  return { sent: ok, via, error };
 }
 
 async function notify(env, kind, title, text) {
@@ -815,7 +841,7 @@ function permission(who, p, m, b) {
     [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
     [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/categories$/, 'items'], [/^\/api\/fairs\/sync$/, 'fairs'], [/^\/api\/types$/, 'items'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
-    [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
+    [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/connections$/, 'settings'], [/^\/api\/mail\/test$/, 'settings'], [/^\/api\/restocks\//, 'restock'],
     [/^\/api\/shipments\/\d+\//, 'shipment_action'], [/^\/api\/shipments$/, 'shipment'], [/^\/api\/addresses/, 'addresses'],
   ];
   if (m === 'GET' && !p.startsWith('/api/export/')) return null;

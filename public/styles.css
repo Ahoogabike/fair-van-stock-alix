@@ -361,3 +361,10 @@ h2 { font-size: 18px; }
 .brand .logo { height: 20px; }
 .switch input:checked + .track { background: var(--navy); }
 .switch input:checked + .track::after { background: var(--white); }
+
+/* Connections card */
+.ok { background: #e9f6ee; color: #14532d; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin-top: 10px; }
+.card h4 { margin: 14px 0 4px; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+.card details summary { cursor: pointer; color: var(--navy, #00297d); }
+.card details ol { margin: 8px 0 0 18px; padding: 0; line-height: 1.5; }
+@media (max-width: 560px) { .card.conn .grid2 { grid-template-columns: 1fr; } }

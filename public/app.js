@@ -1048,7 +1048,7 @@ function restocksView() {
   return h('div', null,
     h('h1', null, 'Restocks'),
     h('p', { class: 'small muted' }, 'Items switched to auto-order are ordered from BrainLog when a van runs short before a fair, or when kit is missing or broken. Confirm the delivery address and the app sends a “Send to fair van” transfer to BrainLog in Odoo.'),
-    S.config && !S.config.odooConnected ? h('div', { class: 'warn', style: 'margin-bottom:12px' }, 'Odoo is not connected yet: confirmed restocks will show an error until the Odoo secrets are set.') : null,
+    S.config && !S.config.odooConnected ? h('div', { class: 'warn', style: 'margin-bottom:12px' }, 'Odoo is not connected yet: confirmed restocks will show an error until Odoo is set up under Settings → Connections.') : null,
     open.length ? open.map(restockCard) : h('div', { class: 'empty' }, 'No open restocks'),
     done.length ? [h('h2', null, 'Done'), done.slice(0, 15).map(restockCard)] : null);
 }
@@ -1724,13 +1724,70 @@ function adminSettings() {
       h('label', { class: 'check', style: 'margin-top:6px' }, fsync, 'Sync fairs with the fair tracker every hour'),
       h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: () => act(() => api('/api/settings', 'PUT', { ...Object.fromEntries(inputs.map(({ k, inp }) => [k, inp.value])), weekly_digest: digest.checked ? '1' : '0', fair_sync: fsync.checked ? '1' : '0' }), 'Settings saved') }, 'Save settings')),
     closuresCard(),
-    odooSettingsCard(),
+    connectionsCard(), odooSettingsCard(),
     h('div', { class: 'card' }, h('h3', null, 'Run now'),
       h('p', { class: 'small muted' }, 'Checks run every hour by themselves. Use these to test notifications.'),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn sm', onclick: () => act(async () => { const r = await api('/api/cron', 'POST', {}); toast(`${r.alerts} open alerts, ${r.fresh} new`); }) }, 'Run alert check'),
         h('button', { class: 'btn sm', onclick: () => act(() => api('/api/cron', 'POST', { digest: true }), 'Digest sent') }, 'Send digest now'))),
     h('div', { class: 'card' }, h('h3', null, 'Export everything'), exportButtons(['stock', 'van_kit', 'movements', 'reports', 'alerts', 'fairs', 'items'])));
+}
+
+// Keys for Odoo and Outlook, typed in the app (admin only). The server never sends secret values back: only "set".
+function connectionsCard() {
+  const box = h('div', { class: 'card conn' }, h('h3', null, 'Connections'), h('div', { class: 'small muted' }, 'Loading…'));
+  if (window.__PREVIEW__) { box.replaceChildren(h('h3', null, 'Connections'), h('p', { class: 'small muted' }, 'Odoo and Outlook keys are entered here in the live app.')); return box; }
+  const draw = (c) => {
+    const txt = (k, ph) => h('input', { class: 'in', value: c[k]?.value || '', placeholder: ph, autocomplete: 'off', spellcheck: false });
+    const sec = (k) => h('input', { class: 'in', type: 'password', value: '', autocomplete: 'new-password', placeholder: c[k]?.set ? 'Saved (leave empty to keep)' : 'Paste here' });
+    const tag = (k) => c[k]?.from === 'github' ? h('span', { class: 'small muted' }, ' · from GitHub') : null;
+    const lbl = (t, k) => h('label', { class: 'f' }, t, tag(k));
+    const f = {
+      ODOO_URL: txt('ODOO_URL', 'https://ahooga.odoo.com'), ODOO_DB: txt('ODOO_DB', 'logicasoft-aho-18-0-21599177'), ODOO_LOGIN: txt('ODOO_LOGIN', 'your Odoo login email'), ODOO_API_KEY: sec('ODOO_API_KEY'),
+      GRAPH_TENANT_ID: txt('GRAPH_TENANT_ID', 'Directory (tenant) ID'), GRAPH_CLIENT_ID: txt('GRAPH_CLIENT_ID', 'Application (client) ID'), GRAPH_CLIENT_SECRET: sec('GRAPH_CLIENT_SECRET'), MAIL_SENDER: txt('MAIL_SENDER', 'alix@ahooga.bike'),
+    };
+    const out = h('div');
+    const save = async (keys, msg) => {
+      const b = {}; for (const k of keys) b[k] = f[k].value;
+      const r = await api('/api/connections', 'PUT', b);
+      toast(msg); draw(r); refresh(true);
+    };
+    const pill = (ok, on, off) => h('span', { class: `pill ${ok ? 'green' : 'amber'}` }, ok ? on : off);
+    box.replaceChildren(
+      h('h3', null, 'Connections'),
+      h('p', { class: 'small muted' }, 'Only you see this. Keys are stored in the app’s own database, never shown again and never sent to anyone’s phone. A key saved here replaces the GitHub secret of the same name.'),
+      h('h4', null, 'Odoo ', c.ODOO_API_KEY?.set && c.ODOO_URL?.value ? pill(true, 'key saved') : pill(false, '', 'not set')),
+      h('div', { class: 'grid2' }, h('div', null, lbl('Odoo address', 'ODOO_URL'), f.ODOO_URL), h('div', null, lbl('Database', 'ODOO_DB'), f.ODOO_DB)),
+      h('div', { class: 'grid2' }, h('div', null, lbl('Login (email)', 'ODOO_LOGIN'), f.ODOO_LOGIN), h('div', null, lbl('API key', 'ODOO_API_KEY'), f.ODOO_API_KEY)),
+      h('p', { class: 'small muted' }, 'API key: in Odoo, your avatar → My Profile → Account Security → New API Key. The login is the email of that same Odoo user.'),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn primary sm', onclick: () => act(() => save(['ODOO_URL', 'ODOO_DB', 'ODOO_LOGIN', 'ODOO_API_KEY'], 'Odoo saved')) }, 'Save Odoo'),
+        h('button', { class: 'btn sm', onclick: async () => {
+          out.replaceChildren(h('div', { class: 'small muted' }, 'Testing Odoo…'));
+          try { const r = await api('/api/odoo/test', 'POST', {}); out.replaceChildren(r.error ? h('div', { class: 'warn' }, r.error) : h('div', { class: 'ok' }, `Odoo connected: ${r.checks.filter((x) => x.ok).length} of ${r.checks.length} checks OK. Details under Notifications and Odoo.`)); }
+          catch (e) { out.replaceChildren(h('div', { class: 'warn' }, e.message)); }
+        } }, 'Test Odoo')),
+      h('h4', { style: 'margin-top:18px' }, 'Email through Outlook ', pill(c.mailVia === 'outlook', 'on', c.mailVia === 'resend' ? 'using Resend' : 'not set')),
+      h('div', { class: 'grid2' }, h('div', null, lbl('Directory (tenant) ID', 'GRAPH_TENANT_ID'), f.GRAPH_TENANT_ID), h('div', null, lbl('Application (client) ID', 'GRAPH_CLIENT_ID'), f.GRAPH_CLIENT_ID)),
+      h('div', { class: 'grid2' }, h('div', null, lbl('Client secret (the Value)', 'GRAPH_CLIENT_SECRET'), f.GRAPH_CLIENT_SECRET), h('div', null, lbl('Send as', 'MAIL_SENDER'), f.MAIL_SENDER)),
+      h('details', { class: 'small', style: 'margin:8px 0' }, h('summary', null, 'What your Microsoft 365 admin needs to do (5 minutes)'),
+        h('ol', { class: 'muted' },
+          h('li', null, 'entra.microsoft.com → App registrations → New registration. Name: “Ahooga Fair vans”. Single tenant. No redirect URI.'),
+          h('li', null, 'Copy the Application (client) ID and the Directory (tenant) ID from its Overview page.'),
+          h('li', null, 'Certificates & secrets → New client secret (24 months) → copy the Value straight away.'),
+          h('li', null, 'API permissions → Add → Microsoft Graph → Application permissions → Mail.Send → then “Grant admin consent for Ahooga”.'),
+          h('li', null, 'Optional but wise: limit the app to the alix@ahooga.bike mailbox with an Exchange application access policy, so it cannot send as anyone else.'))),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn primary sm', onclick: () => act(() => save(['GRAPH_TENANT_ID', 'GRAPH_CLIENT_ID', 'GRAPH_CLIENT_SECRET', 'MAIL_SENDER'], 'Outlook saved')) }, 'Save Outlook'),
+        h('button', { class: 'btn sm', onclick: async () => {
+          out.replaceChildren(h('div', { class: 'small muted' }, 'Sending a test email…'));
+          try { const r = await api('/api/mail/test', 'POST', {}); out.replaceChildren(r.sent ? h('div', { class: 'ok' }, `Test email sent to ${r.to} via ${r.via === 'outlook' ? 'Outlook' : 'Resend'}. Check your inbox.`) : h('div', { class: 'warn' }, r.error || 'Not sent')); }
+          catch (e) { out.replaceChildren(h('div', { class: 'warn' }, e.message)); }
+        } }, 'Send me a test email')),
+      out);
+  };
+  api('/api/connections').then(draw).catch((e) => box.replaceChildren(h('h3', null, 'Connections'), h('div', { class: 'warn' }, e.message)));
+  return box;
 }
 
 function odooSettingsCard() {
@@ -2286,7 +2343,7 @@ function odooHint(r) {
   if (/HTTP 400|HTTP 404/.test(e)) tips.push('Check that ODOO_URL is just the address, e.g. https://ahooga.odoo.com, and that ODOO_DB is the exact database name (no spaces).');
   if (/login failed|Access Denied/i.test(e)) tips.push('The login or API key is not accepted: ODOO_LOGIN must be the user\'s login email, ODOO_API_KEY a key made by that same user.');
   if (/database/i.test(e) && !tips.length) tips.push('ODOO_DB must be the exact database name.');
-  return tips.length ? h('div', { class: 'small', style: 'margin-top:8px' }, tips.join(' '), ' After changing a GitHub secret, run Deploy again.') : null;
+  return tips.length ? h('div', { class: 'small', style: 'margin-top:8px' }, tips.join(' '), ' Fix the values under Settings → Connections and press Test again.') : null;
 }
 
 // ============================================================ product photos (only from Odoo, only when it has one)
