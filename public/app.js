@@ -1765,7 +1765,9 @@ function odooSettingsCard() {
         out.replaceChildren(h('div', { class: 'small muted' }, 'Testing…'));
         try {
           const r = await api('/api/odoo/test', 'POST', {});
-          out.replaceChildren(h('div', { class: 'list', style: 'margin-top:10px' }, r.checks.map((c) => h('div', { class: 'li' }, h('span', { class: `pill ${c.ok ? 'green' : 'red'}` }, c.ok ? 'OK' : 'Check'), h('div', { class: 'grow' }, h('div', { class: 'name' }, c.label), h('div', { class: 'sub' }, c.text))))));
+          const t = r.target ? h('div', { class: 'small muted', style: 'margin-top:8px' }, `Using ${r.target.url || '(no ODOO_URL)'} · database ${r.target.db || '(no ODOO_DB)'} · login ${r.target.login || '(no ODOO_LOGIN)'}`) : null;
+          if (r.error) return out.replaceChildren(h('div', { class: 'warn' }, r.error), t, odooHint(r));
+          out.replaceChildren(t, h('div', { class: 'list', style: 'margin-top:10px' }, r.checks.map((c) => h('div', { class: 'li' }, h('span', { class: `pill ${c.ok ? 'green' : 'red'}` }, c.ok ? 'OK' : 'Check'), h('div', { class: 'grow' }, h('div', { class: 'name' }, c.label), h('div', { class: 'sub' }, c.text))))));
         } catch (e) { out.replaceChildren(h('div', { class: 'warn' }, e.message)); }
       } }, 'Test Odoo')),
     out);
@@ -2291,3 +2293,13 @@ async function orderAll(g) {
   await act(async () => { for (const a of g.items) await api('/api/ordered', 'POST', { vanId: a.vanId, itemId: a.itemId, lang: a.lang || '', ordered: true, by: myName() }); }, `${g.items.length} items marked as ordered`);
 }
 const whoLabel = (who) => (who && who === person()?.name ? 'You' : CONTACTS[who] || who);
+
+// Plain-language hint next to an Odoo connection error
+function odooHint(r) {
+  const e = r.error || '';
+  const tips = [];
+  if (/HTTP 400|HTTP 404/.test(e)) tips.push('Check that ODOO_URL is just the address, e.g. https://ahooga.odoo.com, and that ODOO_DB is the exact database name (no spaces).');
+  if (/login failed|Access Denied/i.test(e)) tips.push('The login or API key is not accepted: ODOO_LOGIN must be the user\'s login email, ODOO_API_KEY a key made by that same user.');
+  if (/database/i.test(e) && !tips.length) tips.push('ODOO_DB must be the exact database name.');
+  return tips.length ? h('div', { class: 'small', style: 'margin-top:8px' }, tips.join(' '), ' After changing a GitHub secret, run Deploy again.') : null;
+}

@@ -1,6 +1,6 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
 import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct, orderedInfo, fairFactor, qtyAt, niceDate } from '../public/logic.js';
-import { odooReady, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
+import { odooReady, odooTarget, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
 import { syncFairs } from './fairsync.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -142,7 +142,8 @@ async function route3(req, env, ctx, url, p, m, body, db) {
     const st = indexState(await loadState(db, env));
     const prods = [];
     for (const it of st.items.filter((i) => i.auto_order && !i.archived)) for (const [lang, id] of Object.entries(it.odoo_products || {})) prods.push([`${it.name}${lang ? ' ' + lang : ''}`, id]);
-    return json(await testOdoo(env, st.settings, st.vans, prods));
+    try { return json(await testOdoo(env, st.settings, st.vans, prods)); }
+    catch (e) { return json({ connected: false, error: e.message, target: odooTarget(env), checks: [] }); }
   }
   if (p === '/api/stockcheck' && m === 'POST') return json(await postStockCheck(db, body));
 

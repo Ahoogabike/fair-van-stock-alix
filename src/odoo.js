@@ -4,15 +4,27 @@ import { scheduledFor } from '../public/logic.js';
 
 let uidCache = null;
 
-export const odooReady = (env) => !!(env.ODOO_URL && env.ODOO_DB && env.ODOO_LOGIN && env.ODOO_API_KEY);
+// Secrets pasted into GitHub often carry a space, a newline or a full page address: clean them up.
+function cfg(env) {
+  const raw = String(env.ODOO_URL || '').trim();
+  let base = raw;
+  try { base = new URL(/^https?:\/\//.test(raw) ? raw : 'https://' + raw).origin; } catch { /* keep as typed */ }
+  return { base, db: String(env.ODOO_DB || '').trim(), login: String(env.ODOO_LOGIN || '').trim(), key: String(env.ODOO_API_KEY || '').trim() };
+}
+export const odooReady = (env) => { const c = cfg(env); return !!(c.base && c.db && c.login && c.key); };
+export const odooTarget = (env) => { const c = cfg(env); return { url: c.base, db: c.db, login: c.login }; };   // for the test screen, never the key
 
 async function rpc(env, service, method, args) {
-  const res = await fetch(env.ODOO_URL.replace(/\/+$/, '') + '/jsonrpc', {
+  const { base } = cfg(env);
+  const res = await fetch(base + '/jsonrpc', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { service, method, args }, id: Date.now() }),
   });
-  if (!res.ok) throw new Error(`Odoo HTTP ${res.status}`);
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    throw new Error(`Odoo HTTP ${res.status} at ${base}/jsonrpc${text ? ': ' + text : ''}`);
+  }
   const j = await res.json();
   if (j.error) throw new Error(j.error.data?.message || j.error.message || 'Odoo error');
   return j.result;
@@ -20,11 +32,12 @@ async function rpc(env, service, method, args) {
 
 export async function odoo(env, model, method, args, kwargs = {}) {
   if (!odooReady(env)) throw new Error('Odoo is not connected yet (ODOO_URL, ODOO_DB, ODOO_LOGIN, ODOO_API_KEY)');
+  const c = cfg(env);
   if (!uidCache) {
-    uidCache = await rpc(env, 'common', 'authenticate', [env.ODOO_DB, env.ODOO_LOGIN, env.ODOO_API_KEY, {}]);
-    if (!uidCache) throw new Error('Odoo login failed: check ODOO_LOGIN and ODOO_API_KEY');
+    uidCache = await rpc(env, 'common', 'authenticate', [c.db, c.login, c.key, {}]);
+    if (!uidCache) throw new Error(`Odoo login failed for ${c.login} on database ${c.db}: check ODOO_LOGIN and ODOO_API_KEY`);
   }
-  return rpc(env, 'object', 'execute_kw', [env.ODOO_DB, uidCache, env.ODOO_API_KEY, model, method, args, kwargs]);
+  return rpc(env, 'object', 'execute_kw', [c.db, uidCache, c.key, model, method, args, kwargs]);
 }
 
 const COUNTRY = { UK: 'GB' };
@@ -129,7 +142,7 @@ export async function bookUsedAtFair(env, { van, fair, lines, settings, by }) {
 
 // Admin → Settings → Test Odoo: checks login and reads the configured records
 export async function testOdoo(env, settings, vans, productIds) {
-  const out = { connected: false, checks: [] };
+  const out = { connected: false, checks: [], target: odooTarget(env) };
   await odoo(env, 'res.partner', 'search', [[['id', '=', 0]]], { limit: 1 });
   out.connected = true;
   const check = async (label, model, id, field = 'display_name') => {
