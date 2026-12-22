@@ -275,3 +275,11 @@ table.packing td:first-child { white-space: normal; min-width: 220px; max-width:
 .helplist { margin: 6px 0 4px; padding-left: 22px; line-height: 1.45; }
 .helplist li { margin: 6px 0; }
 details.help { margin-top: 8px; }
+
+/* van readiness gauge */
+.vangauge { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.vangauge-svg { width: 92px; height: auto; flex: none; overflow: visible; }
+.vangauge .pct { font-size: 22px; font-weight: 800; line-height: 1; }
+.vangauge.big .vangauge-svg { width: 132px; }
+.vangauge.big .pct { font-size: 30px; }
+.vangauge.dark .pct { color: #fff; }

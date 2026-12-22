@@ -1,7 +1,7 @@
 import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
-  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, captainOf, closures, fairFactor,
+  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, captainOf, closures, fairFactor,
 } from './logic.js';
 
 // ============================================================ state
@@ -499,6 +499,7 @@ function vanCard(van) {
   return h('div', { class: 'card tap', onclick: () => go(`#/van/${van.id}`) },
     h('div', { class: 'row' }, h('h3', { class: 'grow', style: 'margin:0' }, van.name),
       readyPill(f, short, red)),
+    vanGauge(van.id),
     f ? h('div', { style: 'margin-top:8px' },
       h('div', { class: 'name' }, f.name),
       h('div', { class: 'row wrap small muted', style: 'margin-top:4px' }, `${fmtRange(f)} · ${inDays(f.start_date)}`, ...langPills(f.languages)))
@@ -598,6 +599,7 @@ function vanView(arg) {
     h('div', { class: 'card dark' },
       h('div', { class: 'small', style: 'color:#b9b9b5' }, `Home: ${locName(van.home_holder_id)}`),
       h('h1', { style: 'margin:4px 0 8px' }, van.name),
+      vanGauge(vanId, { dark: true, big: true }),
       f ? [h('div', { class: 'name' }, `Next: ${f.name}`),
         h('div', { class: 'row wrap small', style: 'margin-top:6px;color:#ddd' }, `${fmtRange(f)} · ${inDays(f.start_date)}`, ...langPills(f.languages).map((e) => { e.className = 'pill y'; return e; }))]
         : h('div', { class: 'small' }, 'No upcoming fair'),
@@ -1308,8 +1310,8 @@ function dashboardView() {
         return h('div', { class: 'card c4 tap', onclick: () => go(`#/van/${v.id}`) },
           h('div', { class: 'row' }, h('h3', { class: 'grow', style: 'margin:0' }, v.name), h('span', { class: 'small muted' }, locName(v.home_holder_id))),
           f ? h('div', { style: 'margin-top:8px' }, h('div', { class: 'name' }, f.name), h('div', { class: 'row wrap small muted', style: 'margin-top:4px' }, `${fmtRange(f)} · ${inDays(f.start_date)}`, ...langPills(f.languages))) : h('div', { class: 'muted small', style: 'margin-top:8px' }, 'No fair planned'),
-          h('div', { class: 'small', style: 'margin-top:10px' }, `Kit packed: ${packed}/${kits.length}`),
-          h('div', { class: 'bar' }, h('i', { style: `width:${kits.length ? Math.round((packed / kits.length) * 100) : 0}%` })),
+          vanGauge(v.id),
+          h('div', { class: 'small muted', style: 'margin-top:4px' }, `Kit packed: ${packed}/${kits.length}`),
           vanWeight(S, v.id).payload ? weightBar(vanWeight(S, v.id)) : null,
           short.length ? h('div', { style: 'margin-top:10px' }, short.slice(0, 5).map((a) => h('div', { class: 'small', style: 'margin-top:4px' }, h('span', { style: `display:inline-block;height:8px;width:8px;border-radius:4px;margin-right:6px;background:var(--${a.severity === 'red' ? 'red' : 'yellow'})` }), a.title)),
             short.length > 5 ? h('div', { class: 'small muted', style: 'margin-top:4px' }, `+ ${short.length - 5} more`) : null) : f ? h('div', { style: 'margin-top:10px' }, readyPill(f, short, false)) : null);
@@ -1933,6 +1935,7 @@ function captainHome() {
     h('div', { class: 'card dark' },
       h('div', { class: 'small', style: 'color:#b9b9b5' }, 'You are in charge of'),
       h('h1', { style: 'margin:4px 0 8px' }, van?.name || f.van_id),
+      vanGauge(f.van_id, { dark: true, big: true }),
       h('div', { class: 'name' }, f.name),
       h('div', { class: 'row wrap small', style: 'margin-top:6px;color:#ddd' }, [`${fmtRange(f)} · ${inDays(f.start_date)}`, f.city].filter(Boolean).join(' · '),
         ...langPills(f.languages).map((e) => { e.className = 'pill y'; return e; })),
@@ -2021,4 +2024,34 @@ function helpSheet() {
       h('li', null, 'Put the app on your home screen: it then opens like an app, also without signal.'),
       h('li', null, 'The envelope is your inbox: reports, orders and alerts.'),
       h('li', null, 'Something wrong or unclear? Message Alix.')));
+}
+
+// ============================================================ van readiness gauge: a van that fills up like a battery
+let gaugeSeq = 0;
+function vanGauge(vanId, { dark = false, big = false } = {}) {
+  const r = vanReadiness(S, vanId);
+  const pct = Math.max(0, Math.min(100, r.pct));
+  const id = `vg${++gaugeSeq}`;
+  const fill = pct >= 100 ? 'var(--green)' : pct >= 40 ? 'var(--yellow)' : 'var(--red)';
+  const line = dark ? '#fff' : 'var(--black)';
+  const empty = dark ? 'rgba(255,255,255,.12)' : 'var(--grey-1)';
+  const body = 'M6 8 h70 a3 3 0 0 1 3 3 v34 H6 a3 3 0 0 1 -3 -3 V11 a3 3 0 0 1 3 -3 Z M82 18 h17 a4 4 0 0 1 3.2 1.6 L112 33 a5 5 0 0 1 1 3 V42 a3 3 0 0 1 -3 3 H82 Z';
+  const x0 = 3, w = 110;
+  const svg = `<svg viewBox="0 0 116 62" class="vangauge-svg" role="img" aria-label="${pct}% ready">
+    <defs><clipPath id="${id}"><path d="${body}"/></clipPath></defs>
+    <path d="${body}" fill="${empty}"/>
+    <rect x="${x0}" y="0" width="${(w * pct) / 100}" height="62" fill="${fill}" clip-path="url(#${id})"><animate attributeName="width" from="0" to="${(w * pct) / 100}" dur=".7s" fill="freeze"/></rect>
+    <path d="${body}" fill="none" stroke="${line}" stroke-width="2.4" stroke-linejoin="round"/>
+    <path d="M87 22 h11 l7 9 H87 Z" fill="none" stroke="${line}" stroke-width="1.8" stroke-linejoin="round"/>
+    ${pct >= 100 ? `<path d="M45 14 l-8 14 h7 l-3 12 l10 -16 h-7 l3 -10 Z" fill="${line}"/>` : ''}
+    <circle cx="25" cy="49" r="7.5" fill="${dark ? '#111' : '#fff'}" stroke="${line}" stroke-width="2.4"/><circle cx="25" cy="49" r="2.2" fill="${line}"/>
+    <circle cx="96" cy="49" r="7.5" fill="${dark ? '#111' : '#fff'}" stroke="${line}" stroke-width="2.4"/><circle cx="96" cy="49" r="2.2" fill="${line}"/>
+  </svg>`;
+  const t = document.createElement('template');
+  t.innerHTML = svg.trim();
+  const fair = nextFair(S, vanId);
+  return h('div', { class: `vangauge ${big ? 'big' : ''} ${dark ? 'dark' : ''}`, title: `${r.ready} of ${r.total} items ready` },
+    t.content.firstChild,
+    h('div', null, h('div', { class: 'pct' }, `${pct}%`),
+      h('div', { class: 'small', style: dark ? 'color:#b9b9b5' : '' }, r.total ? `${r.ready} of ${r.total} items ready${fair ? '' : ' (no fair yet)'}` : 'Nothing to pack')));
 }

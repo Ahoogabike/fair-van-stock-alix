@@ -239,6 +239,30 @@ export function langsFor(item, fair) {
   return fair && fair.languages?.length ? fair.languages : [];
 }
 
+// How ready a van is for its next fair: share of needed items that are on board.
+// Kit counts when packed; consumables when at their minimum (× the fair's material multiplier) in each fair language.
+export function vanReadiness(state, vanId, fair = nextFair(state, vanId)) {
+  let ready = 0, total = 0;
+  const factor = fair ? Math.max(0.1, Number(fair.material_factor) || 1) : 1;
+  for (const it of activeItems(state)) {
+    if (!it.tracked) continue;
+    const { needed, min } = minFor(it, vanId);
+    if (!needed) continue;
+    if (it.type === 'kit') {
+      const st = kitStatus(state, vanId, it.id).status;
+      if (st === 'not_needed') continue;
+      total += 1; if (st === 'packed') ready += 1;
+      continue;
+    }
+    for (const lang of langsFor(it, fair)) {
+      total += 1;
+      const have = qtyAt(state, vanId, it.id, lang);
+      if (min ? have >= Math.ceil(min * factor) : have > 0) ready += 1;
+    }
+  }
+  return { ready, total, pct: total ? Math.round((ready / total) * 100) : 0 };
+}
+
 export function vanWeight(state, vanId) {
   const bikeKg = setting(state, 'bike_weight_kg', 20);
   const van = state.loc[vanId];
