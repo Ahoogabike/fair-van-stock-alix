@@ -1773,26 +1773,6 @@ function odooSettingsCard() {
     out);
 }
 
-// ============================================================ boot
-{
-  const drafts = safeParse(localStorage.getItem('fv_drafts'), {});
-  L = drafts.L || null;
-  R = drafts.R || null;
-  const cached = token ? safeParse(localStorage.getItem('fv_state'), null) : null;
-  if (cached) { loadState(cached); render(); }
-  refresh(!!cached);
-}
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.addEventListener('online', () => { offline = false; flushQueue().then(() => refresh()); });
-window.addEventListener('offline', () => { offline = true; render(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
-setInterval(() => {
-  const r = route().page;
-  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
-  if (QUEUE.length) flushQueue();
-  if (document.visibilityState === 'visible' && !sheetOpen && !typing && !['log', 'report'].includes(r)) refresh();
-}, 60000);
-
 // ============================================================ closures (office / BrainLog closed)
 function closureBanner() {
   const today = todayISO();
@@ -2303,3 +2283,23 @@ function odooHint(r) {
   if (/database/i.test(e) && !tips.length) tips.push('ODOO_DB must be the exact database name.');
   return tips.length ? h('div', { class: 'small', style: 'margin-top:8px' }, tips.join(' '), ' After changing a GitHub secret, run Deploy again.') : null;
 }
+
+// ============================================================ boot
+{
+  const drafts = safeParse(localStorage.getItem('fv_drafts'), {});
+  L = drafts.L || null;
+  R = drafts.R || null;
+  const cached = token ? safeParse(localStorage.getItem('fv_state'), null) : null;
+  if (cached) { loadState(cached); render(); }
+  refresh(!!cached);
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.addEventListener('online', () => { offline = false; flushQueue().then(() => refresh()); });
+window.addEventListener('offline', () => { offline = true; render(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+setInterval(() => {
+  const r = route().page;
+  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+  if (QUEUE.length) flushQueue();
+  if (document.visibilityState === 'visible' && !sheetOpen && !typing && !['log', 'report'].includes(r)) refresh();
+}, 60000);
