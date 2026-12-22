@@ -1,7 +1,7 @@
 import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
-  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, captainOf, closures, fairFactor,
+  RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, orderedInfo, captainOf, closures, fairFactor,
 } from './logic.js';
 
 // ============================================================ state
@@ -122,6 +122,11 @@ function applyLocal({ path, body: b }) {
   } else if (path === '/api/kit') {
     S.kitIndex[`${b.vanId}|${b.itemId}`] = { ...(S.kitIndex[`${b.vanId}|${b.itemId}`] || {}), van_id: b.vanId, item_id: b.itemId, status: b.status };
     S.vanKit = Object.values(S.kitIndex);
+  } else if (path === '/api/ordered') {
+    const k = `${b.vanId}|${b.itemId}|${b.lang || ''}`;
+    S.ordered = (S.ordered || []).filter((r) => `${r.van_id}|${r.item_id}|${r.lang || ''}` !== k);
+    if (b.ordered !== false) S.ordered.push({ van_id: b.vanId, item_id: b.itemId, lang: b.lang || '', at: b.at, by: b.by, note: b.note || null });
+    S.orderedIndex = Object.fromEntries(S.ordered.map((r) => [`${r.van_id}|${r.item_id}|${r.lang || ''}`, r]));
   } else if (path === '/api/stockcheck') {
     for (const l of b.lines || []) if (!Number.isNaN(Number(l.qty))) set(b.locationId, l.itemId, l.lang, Number(l.qty));
     if (S.loc[b.locationId]) S.loc[b.locationId].last_checked = b.at;
@@ -532,7 +537,8 @@ function alertCard(a, compact = false) {
     actions.push(h('button', { class: 'btn sm primary', onclick: () => startLog({ type: 'received', itemId: a.itemId, lang: a.lang, qty: a.short, from: donor?.id || 'brainlog', to: S.loc[a.vanId].home_holder_id || a.vanId, step: 3 }) }, 'Log shipment'));
   }
   const canSnooze = role() !== 'rep';
-  if (canSnooze && (a.kind === 'reorder' || a.kind === 'holder_low')) actions.push(h('button', { class: 'btn sm', onclick: () => snooze(a, 7) }, 'Ordered, hide 7 days'));
+  if (['reorder', 'load', 'ship'].includes(a.kind) && it && a.vanId) actions.push(h('button', { class: 'btn sm', onclick: () => setOrdered(a.vanId, it, a.lang, true) }, 'Mark as ordered'));
+  if (canSnooze && a.kind === 'holder_low') actions.push(h('button', { class: 'btn sm', onclick: () => snooze(a, 7) }, 'Ordered, hide 7 days'));
   if (a.kind === 'kit') actions.push(h('a', { class: 'btn sm primary', href: `#/van/${a.vanId}` }, 'Open checklist'));
   if (a.kind === 'stock_check') {
     const hid = a.key.split(':')[1];
@@ -635,7 +641,8 @@ function kitRow(van, it) {
     h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, m.min > 1 ? h('span', { class: 'muted' }, ` ×${m.min}`) : null),
         it.note || k.note ? h('div', { class: 'sub' }, [k.note, it.note].filter(Boolean).join(' · ')) : null),
-      k.status === 'not_packed' ? h('span', { class: 'pill info' }, 'Not packed') : null),
+      k.status === 'not_packed' ? h('span', { class: 'pill info' }, 'Not packed') : null,
+      k.status === 'ordered' && k.updated_by ? h('span', { class: 'small muted' }, `by ${k.updated_by}`) : null),
     h('div', { class: 'seg' }, KIT_STATUS.map((s) => h('button', { class: `${s.id} ${k.status === s.id ? 'on' : ''}`, 'aria-pressed': k.status === s.id, onclick: () => setStatus(s.id) }, s.label))));
 }
 
@@ -655,9 +662,10 @@ function consRows(van, it, fair) {
     if (!m.needed && !have && !ui.showNotNeeded) return null;
     const needed = it.by_language ? (fair?.languages || []).includes(lang) : true;
     const cls = m.min === null || !m.needed || !needed ? 'unset' : have >= m.min ? 'ok' : 'low';
+    const o = orderedInfo(S, van.id, it.id, lang);
     return h('div', { class: 'li tap', onclick: () => consSheet(van.id, it, lang) },
       h('div', { class: 'grow' },
-        h('div', { class: 'name' }, it.name, ' ', lang ? h('span', { class: 'pill lang' }, lang) : null),
+        h('div', { class: 'name' }, it.name, ' ', lang ? h('span', { class: 'pill lang' }, lang) : null, o ? [' ', h('span', { class: 'pill amber', title: orderedText(o) }, ORDERED_HOW[o.how])] : null),
         h('div', { class: 'sub' }, [!m.needed ? 'Not needed in this van' : m.min === null ? 'No minimum set' : `Min ${fmtQ(it, m.min)} per fair`, it.note].filter(Boolean).join(' · '))),
       h('div', { class: `qty ${cls}` }, fmtQ(it, have)));
   });
@@ -670,6 +678,7 @@ function consSheet(locId, it, lang) {
   const close = openSheet(`${it.name}${lang ? ' ' + lang : ''}`,
     h('p', { class: 'muted' }, `${loc.name} has ${fmtQ(it, have)}.`),
     loc.kind === 'van' ? h('button', { class: 'btn primary block', onclick: () => { close(); startLog({ type: 'loaded', itemId: it.id, lang, to: locId, from: loc.home_holder_id, fairId: nextFair(S, locId)?.id, step: 3 }); } }, `Load from ${locName(loc.home_holder_id)}`) : null,
+    loc.kind === 'van' ? orderedBox(locId, it, lang, () => close()) : null,
     h('label', { class: 'f' }, 'Correct the quantity (counted)'),
     stepper(input, it),
     h('button', { class: 'btn dark block', style: 'margin-top:12px', onclick: async () => {
@@ -1139,9 +1148,10 @@ function lowStockView() {
       const inHolders = holders.reduce((t, x) => t + qtyAt(S, x.id, it.id, lang), 0);
       const gap = Math.max(0, need - inVans - inHolders);
       const onOrder = vans.some((v) => S.restockIndex?.[`${v.id}|${it.id}|${lang}`]);
+      const ordered = vans.some((v) => orderedInfo(S, v.id, it.id, lang));
       const status = gap > 0 ? 'red' : belowMin.length ? 'amber' : 'ok';
       if (need === 0 && !belowMin.length && !ui.lowAll) continue;
-      rows.push({ it, lang, need, inVans, inHolders, gap, belowMin, onOrder, status });
+      rows.push({ it, lang, need, inVans, inHolders, gap, belowMin, onOrder, ordered, status: ordered && status === 'red' ? 'amber' : status });
     }
   }
   const order = { red: 0, amber: 1, ok: 2 };
@@ -1169,7 +1179,7 @@ function lowStockView() {
         vans.map((v) => { const q = qtyAt(S, v.id, r.it.id, r.lang); const low = r.belowMin.includes(v.id); return h('td', { class: `num van click`, style: low ? 'color:var(--red)' : q ? '' : 'color:var(--grey-3)', onclick: () => consSheet(v.id, r.it, r.lang) }, q ? fmtQ(r.it, q) : low ? '0' : '·'); }),
         h('td', { class: 'num' }, r.need ? fmtQ(r.it, r.need) : '·'),
         h('td', { class: 'num', style: r.gap ? 'color:var(--red)' : '' }, r.gap ? fmtQ(r.it, r.gap) : '·'),
-        h('td', { class: 'wrap small' }, r.gap ? `Order from supplier → ${r.it.contact}` : r.onOrder ? 'Restock open' : r.belowMin.length ? `Load / ship to ${r.belowMin.map((id) => S.loc[id].name).join(', ')}` : 'OK')))))) : h('div', { class: 'empty' }, 'Nothing low for the fairs coming up. 👌'),
+        h('td', { class: 'wrap small' }, r.gap && r.ordered ? 'Ordered' : r.gap ? `Order from supplier → ${r.it.contact}` : r.onOrder ? 'Restock open' : r.ordered ? 'Ordered' : r.belowMin.length ? `Load / ship to ${r.belowMin.map((id) => S.loc[id].name).join(', ')}` : 'OK')))))) : h('div', { class: 'empty' }, 'Nothing low for the fairs coming up. 👌'),
     autoOrderCard());
 }
 
@@ -1971,7 +1981,8 @@ function helpSheet() {
     topic('Before a fair: check the van',
       'Open My van. The top shows the next fair and its languages.',
       '“Short for …” lists what is missing. Load it from your garage or ask Julia.',
-      'Kit (tent, light boxes, carts…): tap the status to change it. Broken or missing emails Julia straight away.'),
+      'Kit (tent, light boxes, carts…): tap the status to change it. Broken or missing emails Julia straight away.',
+      'Already ordered or bought something? Kit: tap Ordered. Brochures, beer etc.: tap the item → Mark as ordered. Nobody orders it twice, and the mark goes away when it arrives.'),
     topic('Log a movement (3 taps)',
       'Tap Log. Pick what happened: received, loaded into the van, returned, or swapped languages.',
       'Pick the item and the number, then Save.',
@@ -2091,4 +2102,27 @@ function autoOrderCard() {
       autoOrderSwitch(it)))),
     unlinked.length ? h('details', { class: 'cat', style: 'margin-top:10px' }, h('summary', null, `${unlinked.length} items without an Odoo product`),
       h('p', { class: 'small muted' }, `${unlinked.map((i) => i.name).join(', ')}. ${role() === 'admin' ? 'Link one in the Packing list to make it orderable.' : 'Ask Alix to link the product to make one orderable.'}`)) : null);
+}
+
+// ============================================================ "Ordered" mark on consumables
+const ORDERED_HOW = { manual: 'Ordered', odoo: 'Ordered in Odoo', shipment: 'On the way' };
+function orderedText(o) {
+  return [ORDERED_HOW[o.how], o.by ? `by ${o.by}` : null, o.at ? fmtWhen(o.at) : null, o.note].filter(Boolean).join(' · ');
+}
+async function setOrdered(vanId, it, lang, ordered, note) {
+  return act(() => api('/api/ordered', 'POST', { vanId, itemId: it.id, lang: lang || '', ordered, note: note || null, by: myName() }),
+    ordered ? `${it.name}${lang ? ' ' + lang : ''} marked as ordered` : 'Mark removed');
+}
+
+function orderedBox(vanId, it, lang, close) {
+  const o = orderedInfo(S, vanId, it.id, lang);
+  if (o && o.how !== 'manual') return h('div', { class: 'card', style: 'margin:10px 0' }, h('span', { class: 'pill amber' }, ORDERED_HOW[o.how]), ' ', h('span', { class: 'small' }, orderedText(o)));
+  if (o) return h('div', { class: 'card', style: 'margin:10px 0' },
+    h('div', { class: 'row' }, h('span', { class: 'pill amber' }, 'Ordered'), h('span', { class: 'small grow' }, orderedText(o)),
+      h('button', { class: 'btn sm ghost', onclick: async () => { if (await setOrdered(vanId, it, lang, false)) close(); } }, 'Not ordered')));
+  const note = h('input', { class: 'in', placeholder: 'Optional: where, who, when it arrives' });
+  return h('div', { class: 'card', style: 'margin:10px 0' },
+    h('div', { class: 'small muted' }, 'Already ordered or bought? Mark it so nobody orders it twice. The mark goes away when the van has enough.'),
+    h('div', { class: 'row', style: 'margin-top:8px' }, note,
+      h('button', { class: 'btn sm primary', onclick: async () => { if (await setOrdered(vanId, it, lang, true, note.value.trim())) close(); } }, 'Mark as ordered')));
 }

@@ -1,5 +1,5 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
-import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct } from '../public/logic.js';
+import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct, orderedInfo, fairFactor, qtyAt } from '../public/logic.js';
 import { odooReady, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -139,6 +139,14 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   }
   if (p === '/api/stockcheck' && m === 'POST') return json(await postStockCheck(db, body));
 
+  if (p === '/api/ordered' && m === 'POST') {
+    if (!body.vanId || !body.itemId) throw new Error('Van and item are required');
+    if (body.ordered === false) await db.prepare('DELETE FROM ordered WHERE van_id = ? AND item_id = ? AND lang = ?').bind(body.vanId, body.itemId, body.lang || '').run();
+    else await db.prepare(`INSERT INTO ordered (van_id, item_id, lang, at, by, note) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(van_id, item_id, lang) DO UPDATE SET at = excluded.at, by = excluded.by, note = excluded.note`)
+      .bind(body.vanId, body.itemId, body.lang || '', clientTime(body.at), body.by || null, body.note || null).run();
+    return json({ ok: true });
+  }
   if (p === '/api/items/auto' && m === 'PUT') {
     const it = await db.prepare('SELECT odoo_products FROM items WHERE id = ?').bind(body.id).first();
     if (!it) throw new Error('Unknown item');
@@ -194,7 +202,7 @@ async function route3(req, env, ctx, url, p, m, body, db) {
 // ------------------------------------------------------------------ state
 async function loadState(db, env = {}) {
   const q = (sql) => db.prepare(sql).all().then((r) => r.results);
-  const [people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, settings, restocks, shipments, addresses] =
+  const [people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, settings, restocks, shipments, addresses, ordered] =
     await Promise.all([
       q('SELECT * FROM people ORDER BY sort, name'),
       q('SELECT * FROM locations ORDER BY sort, name'),
@@ -210,6 +218,7 @@ async function loadState(db, env = {}) {
       q("SELECT * FROM restocks WHERE status IN ('awaiting_address','sent','failed') OR id IN (SELECT id FROM restocks ORDER BY id DESC LIMIT 30) ORDER BY id DESC"),
       q("SELECT * FROM shipments WHERE status = 'in_transit' OR id IN (SELECT id FROM shipments ORDER BY id DESC LIMIT 40) ORDER BY id DESC"),
       q('SELECT * FROM addresses ORDER BY label, name'),
+      q('SELECT * FROM ordered'),
     ]);
   for (const s of shipments) s.lines = safeJSON(s.lines, []);
   for (const i of items) {
@@ -224,7 +233,7 @@ async function loadState(db, env = {}) {
   for (const n of notifications) n.read_by = safeJSON(n.read_by, []);
   for (const p of people) p.notify = !!p.notify;
   return {
-    people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, restocks, shipments, addresses,
+    people, locations, items, stock, vanKit, fairs, movements, reports, notifications, alertState, restocks, shipments, addresses, ordered,
     settings: Object.fromEntries(settings.map((s) => [s.key, s.value])),
     config: { odooUrl: env.ODOO_URL || '', odooConnected: odooReady(env), email: !!(env.RESEND_API_KEY && env.MAIL_FROM) },
     serverTime: now(),
@@ -627,6 +636,15 @@ async function syncRestocks(env, ctx) {
       stmts.push(db.prepare("UPDATE restocks SET status = 'cancelled', note = 'No longer needed', updated_at = ? WHERE id = ?").bind(now(), r.id));
     }
   }
+  // "Ordered" marks drop off once the van has enough for its next fair
+  for (const o of st.ordered || []) {
+    const it = st.item[o.item_id];
+    const f = nextFair(st, o.van_id);
+    const min = it ? minFor(it, o.van_id).min : null;
+    if (it && min && qtyAt(st, o.van_id, o.item_id, o.lang) >= Math.ceil(min * fairFactor(f))) {
+      stmts.push(db.prepare('DELETE FROM ordered WHERE van_id = ? AND item_id = ? AND lang = ?').bind(o.van_id, o.item_id, o.lang));
+    }
+  }
   if (stmts.length) await db.batch(stmts);
   for (const f of fresh) {
     const van = st.loc[f.vanId], fair = st.fair[f.fairId];
@@ -694,6 +712,10 @@ async function restockAction(env, id, action, b, who) {
     const res = await createRestockTransfer(env, { restock, van, fair, settings: st.settings });
     await db.prepare("UPDATE restocks SET status = 'sent', odoo_picking_id = ?, odoo_name = ?, odoo_partner_id = ?, error = NULL, updated_at = ? WHERE id = ?")
       .bind(res.pickingId, res.name, res.partnerId, now(), id).run();
+    const kitStmts = [];
+    for (const l of lines) if (st.item[l.itemId]?.type === 'kit') kitStmts.push(db.prepare(`INSERT INTO van_kit (van_id, item_id, status, updated_at, updated_by, note) VALUES (?, ?, 'ordered', ?, ?, ?)
+      ON CONFLICT(van_id, item_id) DO UPDATE SET status = 'ordered', updated_at = excluded.updated_at, updated_by = excluded.updated_by, note = excluded.note`).bind(r.van_id, l.itemId, now(), by, res.name));
+    if (kitStmts.length) await db.batch(kitStmts);
     await createShipment(db, { from: 'brainlog', to: r.van_id, lines: lines.map((l) => ({ itemId: l.itemId, lang: l.lang, qty: l.qty })),
       eta: restock.needed_by, note: `${res.name} · deliver to ${[a.street, a.city].filter(Boolean).join(', ')}`, restockId: id, by });
     const todo = res.state !== 'draft';
@@ -728,7 +750,7 @@ async function authPerson(env, req) {
 function permission(who, p, m, b) {
   const map = [
     [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
-    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
+    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
     [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
     [/^\/api\/shipments\/\d+\//, 'shipment_action'], [/^\/api\/shipments$/, 'shipment'], [/^\/api\/addresses/, 'addresses'],
@@ -769,6 +791,7 @@ async function arriveShipment(db, sh, b) {
   if ((await locKind(db, sh.to_id)) === 'van') {
     for (const l of lines) {
       if (!(Number(l.qty) > 0)) continue;
+      stmts.push(db.prepare('DELETE FROM ordered WHERE van_id = ? AND item_id = ? AND lang = ?').bind(sh.to_id, l.itemId, l.lang || ''));
       const it = await db.prepare('SELECT type FROM items WHERE id = ?').bind(l.itemId).first();
       if (it?.type === 'kit') stmts.push(db.prepare(`INSERT INTO van_kit (van_id, item_id, status, updated_at, updated_by) VALUES (?, ?, 'packed', ?, ?)
         ON CONFLICT(van_id, item_id) DO UPDATE SET status = 'packed', updated_at = excluded.updated_at, updated_by = excluded.updated_by`).bind(sh.to_id, l.itemId, now(), b.by || null));

@@ -116,7 +116,7 @@ npx wrangler d1 execute ahooga-fair-vans --remote --file=migrations/002_odoo_res
 
 **Addresses** (Admin, Julia and Alix): an address book of places that come back (van builder, hotels). They appear as one-tap suggestions when a restock address is confirmed. **Closures** (Admin → Settings): days nothing ships; restocks due then move to the day before and everyone is warned two weeks ahead.
 
-**Upgrading a database created before this version:** run `migrations/003_access.sql`, `migrations/004_links.sql` and `migrations/005_routes_shipments.sql` once, then set `ADMIN_KEY`. `TEAM_PIN`, `ADMIN_PIN` and `SESSION_SECRET` are no longer used.
+**Upgrading a database created before this version:** run `migrations/003_access.sql`, `004_links.sql`, `005_routes_shipments.sql` and `006_ordered.sql` once, then set `ADMIN_KEY`. `TEAM_PIN`, `ADMIN_PIN` and `SESSION_SECRET` are no longer used.
 
 ## On the phone
 

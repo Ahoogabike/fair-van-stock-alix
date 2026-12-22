@@ -10,6 +10,7 @@ export const CATEGORIES = [
 ];
 export const KIT_STATUS = [
   { id: 'packed', label: 'Packed' },
+  { id: 'ordered', label: 'Ordered' },
   { id: 'missing', label: 'Missing' },
   { id: 'broken', label: 'Broken' },
   { id: 'not_needed', label: 'N/A' },
@@ -37,6 +38,17 @@ export function odooLine(item, lang, qty) {
 
 // Van shortages of auto-order items that the home holder can't cover: these become restock requests.
 // Quantity tops the van up to one fair's use (or the minimum if that is higher). Lines already on order are skipped.
+// Is this item already on its way to the van? A manual "Ordered" mark, a restock sent to Odoo, or a shipment on the way.
+export function orderedInfo(state, vanId, itemId, lang = '') {
+  const m = state.orderedIndex?.[`${vanId}|${itemId}|${lang || ''}`];
+  if (m) return { how: 'manual', by: m.by, at: m.at, note: m.note };
+  const r = (state.restocks || []).find((x) => x.van_id === vanId && x.status === 'sent' && (x.lines || []).some((l) => l.itemId === itemId && (l.lang || '') === (lang || '')));
+  if (r) return { how: 'odoo', by: r.confirmed_by, at: r.confirmed_at, note: r.odoo_name };
+  const sh = (state.shipments || []).find((x) => x.to_id === vanId && x.status === 'in_transit' && (x.lines || []).some((l) => l.itemId === itemId && (l.lang || '') === (lang || '')));
+  if (sh) return { how: 'shipment', by: sh.sent_by, at: sh.created_at, note: sh.eta ? `expected ${sh.eta}` : null };
+  return null;
+}
+
 // An item can be ordered from BrainLog when it has an Odoo product
 export const hasOdooProduct = (it) => Object.values(it?.odoo_products || {}).some((v) => Number(v) > 0);
 
@@ -81,6 +93,7 @@ export function restockNeeds(state, today = todayISO()) {
         if (home && qtyAt(state, home, it.id, lang) >= min - have) continue;
         const r = state.restockIndex?.[`${van.id}|${it.id}|${lang}`];
         if (r && r.status !== 'awaiting_address') continue;
+        if (!r && orderedInfo(state, van.id, it.id, lang)) continue;   // marked ordered or already on its way
         const target = Math.ceil(Math.max(baseMin, Number(it.usage_per_fair) || 0) * factor);
         out.push({ vanId: van.id, fairId: fair.id, itemId: it.id, lang, qty: Math.round((target - have) * 100) / 100 });
       }
@@ -142,6 +155,7 @@ export function scopeState(state, person) {
     fairs: (state.fairs || []).filter((x) => vans.has(x.van_id) || x.captain_id === person.id),
     movements: (state.movements || []).filter((m) => own.has(m.from_id) || own.has(m.to_id)),
     reports: (state.reports || []).filter((r) => vans.has(r.van_id)),
+    ordered: (state.ordered || []).filter((r) => vans.has(r.van_id)),
     restocks: (state.restocks || []).filter((r) => vans.has(r.van_id)),
     shipments: (state.shipments || []).filter((x) => own.has(x.to_id) || own.has(x.from_id)),
     notifications: (state.notifications || []).filter((n) => n.van_id && own.has(n.van_id)),
@@ -166,7 +180,7 @@ export function denyReason(person, action, body = {}) {
   const hold = person.location_id;
   const ownVan = (id) => !!id && vans.includes(id);
   const ownLoc = (id) => !!id && (id === hold || vans.includes(id));
-  if (['kit', 'report', 'restock'].includes(action)) return ownVan(body.vanId) ? null : 'You can only update a van you are responsible for';
+  if (['kit', 'report', 'restock', 'ordered'].includes(action)) return ownVan(body.vanId) ? null : 'You can only update a van you are responsible for';
   if (action === 'stockcheck') return ownLoc(body.locationId) ? null : 'You can only count your own van or garage';
   if (action === 'arrive') return ownLoc(body.toId) ? null : 'This shipment is not for you';
   if (action === 'movement') {
@@ -233,6 +247,8 @@ export function indexState(state) {
   for (const r of state.stock || []) state.stockIndex[`${r.location_id}|${r.item_id}|${r.lang || ''}`] = r;
   state.kitIndex = {};
   for (const r of state.vanKit || []) state.kitIndex[`${r.van_id}|${r.item_id}`] = r;
+  state.orderedIndex = {};
+  for (const r of state.ordered || []) state.orderedIndex[`${r.van_id}|${r.item_id}|${r.lang || ''}`] = r;
   state.loc = Object.fromEntries((state.locations || []).map((l) => [l.id, l]));
   state.item = Object.fromEntries((state.items || []).map((i) => [i.id, i]));
   state.fair = Object.fromEntries((state.fairs || []).map((f) => [f.id, f]));
@@ -340,7 +356,7 @@ export function computeAlerts(state, today = todayISO()) {
         for (const lang of langsFor(it, fair)) {
           const have = qtyAt(state, van.id, it.id, lang);
           const homeQty = home ? qtyAt(state, home, it.id, lang) : 0;
-          const onOrder = it.auto_order && state.restockIndex?.[`${van.id}|${it.id}|${lang}`];
+          const onOrder = (it.auto_order && state.restockIndex?.[`${van.id}|${it.id}|${lang}`]) || orderedInfo(state, van.id, it.id, lang);
           if (have < min && !onOrder) {
             const short = min - have;
             const base = { vanId: van.id, fairId: fair.id, itemId: it.id, lang, contact: it.contact, short };

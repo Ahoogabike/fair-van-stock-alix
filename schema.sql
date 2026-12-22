@@ -1,4 +1,5 @@
 -- Ahooga Fair Vans: D1 schema. WARNING: drops all tables. Run once on an empty database, never on live data.
+DROP TABLE IF EXISTS ordered;
 DROP TABLE IF EXISTS people;
 DROP TABLE IF EXISTS locations;
 DROP TABLE IF EXISTS items;
@@ -79,7 +80,7 @@ CREATE TABLE stock (
 CREATE TABLE van_kit (
   van_id TEXT NOT NULL,
   item_id TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'not_packed', -- packed | missing | broken | not_needed | not_packed
+  status TEXT NOT NULL DEFAULT 'not_packed', -- packed | ordered | missing | broken | not_needed | not_packed
   count INTEGER,
   updated_at TEXT,
   updated_by TEXT,
@@ -204,3 +205,13 @@ CREATE TABLE client_ops (
 
 CREATE INDEX idx_mov_at ON movements(at);
 CREATE INDEX idx_fairs_van ON fairs(van_id, start_date);
+
+CREATE TABLE ordered (            -- "Ordered" mark on a consumable in a van (kit uses van_kit.status = 'ordered')
+  van_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  lang TEXT NOT NULL DEFAULT '',
+  at TEXT,
+  by TEXT,
+  note TEXT,
+  PRIMARY KEY (van_id, item_id, lang)
+);

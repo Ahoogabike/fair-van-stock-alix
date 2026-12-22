@@ -101,6 +101,8 @@ h3 { font-size: 15px; margin: 0 0 6px; }
 .seg button.on.missing, .seg button.on.no { background: var(--red); }
 .seg button.on.broken { background: var(--amber); }
 .seg button.on.not_needed { background: var(--grey-4); }
+.seg button.on.ordered { background: var(--yellow); color: var(--black); }
+.seg button { padding: 0 4px; }
 .seg.yn button { min-height: 50px; font-size: 16px; }
 .linkbtn { padding: 6px 0 !important; }
 .syncbar { position: sticky; top: calc(60px + env(safe-area-inset-top)); z-index: 19; display: flex; align-items: center; gap: 10px; background: var(--yellow); color: var(--black); font-weight: 700; font-size: 14px; padding: 8px 14px; }
