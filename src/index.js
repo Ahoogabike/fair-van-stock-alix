@@ -1,6 +1,7 @@
 // Ahooga Fair Vans: Cloudflare Worker (API + cron). Static app is served from /public by Workers Assets.
 import { indexState, computeAlerts, minFor, toCSV, nextFair, todayISO, daysBetween, setting, restockNeeds, odooLine, OPEN_RESTOCK, scopeState, denyReason, visibleVanIds, beforeClosures, captainOf, hasOdooProduct, orderedInfo, fairFactor, qtyAt } from '../public/logic.js';
 import { odooReady, createRestockTransfer, testOdoo, bookUsedAtFair } from './odoo.js';
+import { syncFairs } from './fairsync.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -31,7 +32,13 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runCron(env, event.cron));
+    ctx.waitUntil((async () => {
+      // Fair tracker first, so alerts see the latest dates and vans. A failure never blocks the alert check.
+      if (String((await env.DB.prepare("SELECT value FROM settings WHERE key = 'fair_sync'").first())?.value ?? '1') !== '0') {
+        try { await syncFairs(env); } catch (e) { console.error('fair sync', e); }
+      }
+      await runCron(env, event.cron);
+    })());
   },
 };
 
@@ -139,6 +146,7 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   }
   if (p === '/api/stockcheck' && m === 'POST') return json(await postStockCheck(db, body));
 
+  if (p === '/api/fairs/sync' && m === 'POST') return json(await syncFairs(env, { dryRun: url.searchParams.get('dry') === '1' }));
   if (p === '/api/categories' && m === 'PUT') {
     const list = (body.categories || []).map((c) => ({ id: String(c.id || '').slice(0, 40), name: String(c.name || '').trim().slice(0, 60) })).filter((c) => c.id && c.name);
     if (!list.length) throw new Error('Keep at least one category');
@@ -788,7 +796,7 @@ async function authPerson(env, req) {
 function permission(who, p, m, b) {
   const map = [
     [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
-    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/categories$/, 'items'], [/^\/api\/types$/, 'items'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
+    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/categories$/, 'items'], [/^\/api\/fairs\/sync$/, 'fairs'], [/^\/api\/types$/, 'items'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
     [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
     [/^\/api\/shipments\/\d+\//, 'shipment_action'], [/^\/api\/shipments$/, 'shipment'], [/^\/api\/addresses/, 'addresses'],

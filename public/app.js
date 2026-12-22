@@ -1271,7 +1271,10 @@ function fairsView() {
   if (ui.fairsFilter === 'past') list = list.filter((f) => f.end_date < today).reverse();
   const conflictIds = new Set(ALERTS.filter((a) => a.kind === 'conflict').flatMap((a) => a.key.split(':').slice(1)));
   return h('div', null,
-    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Fairs'), exportButtons(['fairs']), h('button', { class: 'btn primary sm', onclick: () => fairSheet(null) }, '+ Add fair')),
+    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Fairs'), exportButtons(['fairs']),
+      h('button', { class: 'btn sm', onclick: syncTracker, title: 'Pull the latest fairs from the fair tracker' }, 'Sync with fair tracker'),
+      h('button', { class: 'btn primary sm', onclick: () => fairSheet(null) }, '+ Add fair')),
+    trackerLine(),
     h('div', { class: 'dash' }, S.vans.map((v) => {
       const f = nextFair(S, v.id);
       const short = vanShortList(ALERTS, v.id);
@@ -1707,11 +1710,13 @@ function adminSettings() {
   ];
   const inputs = fields.map(([k, label, def]) => ({ k, inp: h('input', { class: 'in', type: 'number', min: 0, value: S.settings[k] ?? def }), label }));
   const digest = h('input', { type: 'checkbox', checked: String(S.settings.weekly_digest) === '1' });
+  const fsync = h('input', { type: 'checkbox', checked: String(S.settings.fair_sync ?? '1') !== '0' });
   return h('div', null,
     h('div', { class: 'card' },
       inputs.map(({ inp, label }) => [h('label', { class: 'f' }, label), inp]),
       h('label', { class: 'check', style: 'margin-top:10px' }, digest, 'Weekly digest email (Monday morning)'),
-      h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: () => act(() => api('/api/settings', 'PUT', { ...Object.fromEntries(inputs.map(({ k, inp }) => [k, inp.value])), weekly_digest: digest.checked ? '1' : '0' }), 'Settings saved') }, 'Save settings')),
+      h('label', { class: 'check', style: 'margin-top:6px' }, fsync, 'Sync fairs with the fair tracker every hour'),
+      h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: () => act(() => api('/api/settings', 'PUT', { ...Object.fromEntries(inputs.map(({ k, inp }) => [k, inp.value])), weekly_digest: digest.checked ? '1' : '0', fair_sync: fsync.checked ? '1' : '0' }), 'Settings saved') }, 'Save settings')),
     closuresCard(),
     odooSettingsCard(),
     h('div', { class: 'card' }, h('h3', null, 'Run now'),
@@ -2240,3 +2245,23 @@ function typesSheet(onDone) {
     } }, 'Save types'));
 }
 const editTypesChip = () => (canEditItems() ? h('button', { class: 'chipedit', onclick: () => typesSheet(), title: 'Edit item types' }, icon('pencil'), 'Types') : null);
+
+// ============================================================ fair tracker sync
+function trackerLine() {
+  let last = null;
+  try { last = JSON.parse(S.settings.fair_sync_last || 'null'); } catch { last = null; }
+  const off = String(S.settings.fair_sync ?? '1') === '0';
+  return h('p', { class: 'small muted', style: 'margin:4px 0 12px' },
+    off ? 'Automatic sync with the fair tracker is off (Admin → Settings).'
+      : `Synced hourly with the fair tracker${last ? `, last ${fmtWhen(last.at)}: ${last.tracker} selected fairs` : ''}. New fairs, dates and vans come in by themselves; what you change here stays.`);
+}
+async function syncTracker() {
+  try {
+    toast('Syncing with the fair tracker…');
+    const r = await api('/api/fairs/sync', 'POST', {});
+    await refresh();
+    openSheet('Fair tracker sync',
+      h('p', { class: 'muted', style: 'margin-top:0' }, `${r.tracker} selected fairs in the tracker. ${r.added.length} added, ${r.changed.length} updated, ${r.cancelled.length} cancelled.`),
+      r.text ? h('pre', { class: 'small', style: 'white-space:pre-wrap;font-family:inherit' }, r.text) : h('p', null, 'Everything already matches. 👌'));
+  } catch (e) { toast(e.message, true); }
+}

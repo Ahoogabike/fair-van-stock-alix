@@ -100,6 +100,7 @@ CREATE TABLE fairs (
   van_id TEXT,                     -- NULL = no van, material goes by car
   captain_id TEXT,                 -- who drives / is responsible for the van at this fair (NULL = the van's usual person)
   material_factor REAL NOT NULL DEFAULT 1, -- long fairs need more giveaways: minimums x this
+  sync TEXT,                         -- fair tracker values at the last sync (JSON)
   status TEXT NOT NULL DEFAULT 'planned', -- planned | confirmed | cancelled
   address TEXT NOT NULL DEFAULT '{}',     -- JSON venue address {name, street, zip}
   note TEXT

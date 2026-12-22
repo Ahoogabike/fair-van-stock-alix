@@ -11,7 +11,12 @@ binding = "DB"
 database_name = "ahooga-fair-vans"
 database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
-# Hourly: new alerts + stock-check reminders. Monday 07:00 UTC: weekly digest.
+# Fair tracker (Mass's dashboard) is read through this binding to its Worker
+[[services]]
+binding = "FAIRS_TRACKER"
+service = "ahooga-fairs"
+
+# Hourly: fair tracker sync, new alerts + stock-check reminders. Monday 07:00 UTC: weekly digest.
 [triggers]
 crons = ["0 * * * *", "0 7 * * 1"]
 

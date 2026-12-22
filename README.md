@@ -66,6 +66,17 @@ Personal links are the login. For an extra layer, you can put the Worker behind 
 
 When kit is marked **broken** or **missing** (van checklist or after-fair report), Julia gets an email straight away plus an inbox entry: item, van, who flagged it, next fair, responsible team. Change who gets it in Admin → Settings → Notifications and Odoo. Needs email set up (Resend, see above) and Julia's email in Admin → People.
 
+## Fair tracker sync
+
+Every hour (and with **Sync with fair tracker** on the Fairs page) the app reads Mass's fair tracker: the fair list in `ahoogabike.github.io/fair-dashboard-2027.html` and its shared state from the `ahooga-fairs` Worker (service binding `FAIRS_TRACKER` in `wrangler.toml`). Only fairs ticked as selected count.
+
+- New selected fairs are added (van: big → Big Van DE, otherwise Small Van BE, UK fairs → New Van UK; languages from the country).
+- Name, dates, country, city and van follow the tracker, unless that field was changed in the app since the last sync: then the app value stays and the difference is listed once in the inbox.
+- Fairs unticked or removed in the tracker are marked cancelled, never deleted. Past fairs are left alone.
+- Van responsible, material multiplier, addresses and notes are app-only.
+
+Switch it off in Admin → Settings. The tracker is only read, never changed.
+
 ## Restocks from BrainLog (Odoo)
 
 Fair material is never sold to anyone: it goes out as a **stock transfer** from BrainLog to the van, so it stays Ahooga's and Odoo knows it is in the van (Mass, Dec 2026). No sales orders.
