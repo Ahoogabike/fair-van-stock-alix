@@ -1,0 +1,3 @@
+# Always check with the server for a newer version (the service worker keeps an offline copy)
+/*
+  Cache-Control: no-cache

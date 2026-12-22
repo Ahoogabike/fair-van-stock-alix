@@ -2,7 +2,7 @@ import {
   LANGS, CATEGORIES, KIT_STATUS, CONTACTS, isMerch, MERCH_NOTE, setting, todayISO, daysBetween, minFor, qtyAt,
   kitStatus, indexState, activeItems, upcomingFairs, nextFair, langsFor, vanWeight, computeAlerts, vanShortList,
   RESTOCK_STATUS, OPEN_RESTOCK, odooLine, vanRoute, vanReadiness, hasOdooProduct, orderedInfo, ITEM_TYPES, typeOf, niceDate, niceRange, captainOf, closures, fairFactor,
-} from './logic.js';
+} from './logic.js?v=__BUILD__';
 
 // ============================================================ state
 let S = null;            // server state, indexed

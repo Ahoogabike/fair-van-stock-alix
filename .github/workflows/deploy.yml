@@ -80,6 +80,10 @@ jobs:
             fi
           done
 
+      # Every deploy gets its own version stamp, so phones never mix old and new files
+      - name: Stamp the version
+        run: sed -i "s/__BUILD__/${GITHUB_SHA::8}/g" public/index.html public/app.js public/sw.js
+
       - run: npx wrangler deploy
 
       - name: Copy app secrets to the Worker

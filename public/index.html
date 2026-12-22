@@ -10,12 +10,26 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=__BUILD__">
 </head>
 <body>
   <div id="app"><div class="boot">AHOOGA</div></div>
   <div id="sheet-root"></div>
   <div id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=__BUILD__"></script>
+  <script>
+    // If the app has not started after 8 s (e.g. an old copy got mixed with a new one), offer a clean reload
+    setTimeout(function () {
+      if (!document.querySelector('#app .boot')) return;
+      document.getElementById('app').innerHTML = '<div class="boot" style="flex-direction:column;gap:16px;text-align:center;padding:24px">'
+        + '<div>AHOOGA</div><div style="font-size:16px;letter-spacing:0;font-weight:600">The app did not load properly.</div>'
+        + '<button id="fixload" style="font:inherit;font-size:16px;letter-spacing:0;padding:12px 20px;border-radius:12px;border:0;background:#ffd400;font-weight:700">Reload the app</button></div>';
+      document.getElementById('fixload').onclick = async function () {
+        try { (await navigator.serviceWorker.getRegistrations()).forEach(function (r) { r.unregister(); }); } catch (e) {}
+        try { (await caches.keys()).forEach(function (k) { caches.delete(k); }); } catch (e) {}
+        location.reload();
+      };
+    }, 8000);
+  </script>
 </body>
 </html>
