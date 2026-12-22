@@ -390,7 +390,13 @@ const ROLE_PAGES = {
   ops: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'routes', 'fairs', 'history', 'inbox', 'admin'],
   admin: ['dashboard', 'lowstock', 'home', 'vans', 'stock', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'routes', 'fairs', 'history', 'inbox', 'packing', 'admin'],
 };
-const allowedPages = () => (ROLE_PAGES[role()] || ROLE_PAGES.rep).filter((id) => id !== 'garage' || person()?.location_id);
+// Occasional van responsible (e.g. Stuart): no van or garage of their own, only vans they are put on for a fair
+const occasional = () => role() === 'rep' && !person()?.van_id && !person()?.location_id;
+const OCCASIONAL_PAGES = ['home', 'vans', 'log', 'report', 'alerts', 'restocks', 'ontheway', 'routes', 'inbox'];
+const allowedPages = () => {
+  if (occasional()) return myVanIds().length ? OCCASIONAL_PAGES : ['home', 'inbox'];
+  return (ROLE_PAGES[role()] || ROLE_PAGES.rep).filter((id) => id !== 'garage' || person()?.location_id);
+};
 function sideNav(page) {
   const cur = page === 'van' ? 'vans' : page;
   const ok = allowedPages();
@@ -406,6 +412,7 @@ function sideNav(page) {
 function bottomNav(page) {
   const cur = page === 'van' ? 'vans' : page;
   const mine = myAlerts().filter((a) => a.severity !== 'info').length;
+  if (occasional() && !myVanIds().length) return null;
   const main = ['home', 'vans', 'log', 'report', 'alerts'];
   const more = NAV.filter(([id]) => allowedPages().includes(id) && !main.includes(id));
   const label = { home: 'Home', vans: role() === 'rep' ? 'My van' : 'Vans', log: 'Log', report: 'Report', alerts: 'Alerts' };
@@ -447,6 +454,7 @@ function pickerView() {
 
 // ============================================================ home (mobile)
 function homeView() {
+  if (occasional()) return captainHome();
   const p = person();
   const mine = myAlerts().filter((a) => a.severity !== 'info');
   const vans = [...S.vans].sort((a, b) => (isMine(b.id) ? 1 : 0) - (isMine(a.id) ? 1 : 0));
@@ -823,8 +831,9 @@ function logStep3() {
 // ============================================================ after-fair report
 function reportDefaults(vanId) {
   const today = todayISO();
-  const past = S.fairs.filter((f) => f.van_id === vanId && f.status !== 'cancelled' && f.start_date <= today).sort((a, b) => b.start_date.localeCompare(a.start_date));
-  return { vanId, fairId: past[0]?.id || nextFair(S, vanId)?.id || '', lines: {}, kit: {}, note: '', showKit: false };
+  const own = (f) => !occasional() || f.captain_id === person()?.id;   // occasional captains report on their own fairs
+  const past = S.fairs.filter((f) => f.van_id === vanId && own(f) && f.status !== 'cancelled' && f.start_date <= today).sort((a, b) => b.start_date.localeCompare(a.start_date));
+  return { vanId, fairId: past[0]?.id || S.fairs.find((f) => f.van_id === vanId && own(f) && f.end_date >= today)?.id || nextFair(S, vanId)?.id || '', lines: {}, kit: {}, note: '', showKit: false };
 }
 
 function reportLines(vanId, fair) {
@@ -1893,4 +1902,49 @@ function routeList(vanId) {
       s.overlap ? 'Overlaps with the fair before!' : s.handover
         ? `Handover ${s.fromPerson?.name || '?'} → ${s.toPerson?.name || '?'} · ${s.gap} day${s.gap === 1 ? '' : 's'} between`
         : `${s.gap} day${s.gap === 1 ? '' : 's'} between`)));
+}
+
+// ============================================================ home for occasional van responsibles
+function captainHome() {
+  const p = person();
+  const today = todayISO();
+  const mine = S.fairs.filter((f) => f.captain_id === p.id && f.van_id && f.end_date >= today && f.status !== 'cancelled')
+    .sort((a, b) => a.start_date.localeCompare(b.start_date));
+  if (!mine.length) {
+    return h('div', null, h('h1', null, `Hi ${p.name}`),
+      h('div', { class: 'card', style: 'margin-top:8px' },
+        h('div', { class: 'name' }, 'No van for you right now'),
+        h('p', { class: 'muted', style: 'margin:8px 0 0' }, 'You only need this app when you are in charge of a van at a fair. As soon as Julia or Alix puts you on one, the van and the fair show up here, with everything to check.'),
+        h('p', { class: 'small muted', style: 'margin:10px 0 0' }, 'Keep this link on your phone: it is your personal access.')));
+  }
+  const f = mine[0];
+  const van = S.loc[f.van_id];
+  const route = vanRoute(S, f.van_id);
+  const i = route.findIndex((s) => s.kind === 'fair' && s.fair.id === f.id);
+  const before = i > 0 ? route[i - 1] : null;                          // leg into my first fair
+  let j = i; while (route[j + 2]?.kind === 'fair' && route[j + 2].fair.captain_id === p.id) j += 2;
+  const after = route[j + 1] || null;                                   // leg out of my last fair in a row
+  const short = vanShortList(ALERTS, f.van_id);
+  const alerts = myAlerts().filter((a) => a.severity !== 'info');
+  return h('div', null,
+    h('h1', null, `Hi ${p.name}`),
+    h('div', { class: 'card dark' },
+      h('div', { class: 'small', style: 'color:#b9b9b5' }, 'You are in charge of'),
+      h('h1', { style: 'margin:4px 0 8px' }, van?.name || f.van_id),
+      h('div', { class: 'name' }, f.name),
+      h('div', { class: 'row wrap small', style: 'margin-top:6px;color:#ddd' }, [`${fmtRange(f)} · ${inDays(f.start_date)}`, f.city].filter(Boolean).join(' · '),
+        ...langPills(f.languages).map((e) => { e.className = 'pill y'; return e; })),
+      before && before.kind === 'between' ? h('div', { class: 'small', style: 'margin-top:10px;color:#fff' },
+        `You take the van over from ${before.fromPerson?.name || 'the previous team'} after ${before.from.name} (ends ${fmtDate(before.from.end_date)}).`) : null,
+      after && after.kind === 'between' && after.handover ? h('div', { class: 'small', style: 'margin-top:6px;color:#fff' },
+        `Afterwards you hand it to ${after.toPerson?.name || 'the next team'} for ${after.to.name} (${fmtDate(after.to.start_date)}).`) : null),
+    h('div', { class: 'card', style: 'margin-top:12px' }, readyPill(f, short, false), short.length ? ` ${short.length} thing(s) short for this fair.` : ' Nothing short for this fair.'),
+    h('div', { class: 'grid2', style: 'margin-top:12px' },
+      h('button', { class: 'bigbtn y', onclick: () => go(`#/van/${f.van_id}`) }, icon('van'), h('span', null, 'Check the van', h('br'), h('small', null, 'What should be on board'))),
+      h('button', { class: 'bigbtn k', onclick: () => { R = null; go('#/report'); } }, icon('report'), h('span', null, 'After-fair report', h('br'), h('small', null, 'When the fair is over')))),
+    myRestocks().map(restockCard),
+    incoming().map(shipmentCard),
+    alerts.length ? [h('h2', null, `To sort out (${alerts.length})`), alerts.slice(0, 3).map((a) => alertCard(a))] : null,
+    mine.length > 1 ? [h('h2', null, 'Your other fairs'), h('div', { class: 'list' }, mine.slice(1).map((x) => h('div', { class: 'li' },
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, x.name), h('div', { class: 'sub' }, `${fmtRange(x)} · ${S.loc[x.van_id]?.name || ''}`)))))] : null);
 }
