@@ -48,7 +48,7 @@ Workers & Pages → `ahooga-fair-vans` (deploy once with `npm run deploy` first)
 
 ### Email notifications (optional)
 
-Without this, notifications still appear in the app inbox (bell icon).
+Without this, notifications still appear in the app inbox (envelope icon).
 
 1. Create a free account at resend.com and verify a sending domain (e.g. `ahooga.bike`), or use their test sender.
 2. `npx wrangler secret put RESEND_API_KEY`

@@ -241,7 +241,7 @@ const ICONS = {
   fairs: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   dash: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/>',
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 3"/>',
-  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>',
   admin: '<circle cx="12" cy="12" r="3"/><path d="M19 12l2-1-2-4-2 1-2-1-1-2h-4l-1 2-2 1-2-1-2 4 2 1v0l-2 1 2 4 2-1 2 1 1 2h4l1-2 2-1 2 1 2-4z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
   down: '<path d="M12 4v12M6 11l6 6 6-6M4 20h16"/>',
@@ -377,14 +377,14 @@ function topbar() {
     h('a', { class: 'brand', href: '#/' }, h('span', { class: 'dot' }), 'AHOOGA', h('small', null, 'Fair vans')),
     h('div', { class: 'spacer' }),
     h('button', { class: 'chip-btn bell', 'aria-label': 'How to use the app', title: 'How to', onclick: helpSheet }, icon('help')),
-    h('a', { class: 'chip-btn bell', href: '#/inbox', 'aria-label': `Inbox, ${n} unread` }, icon('bell'), n ? h('span', { class: 'badge' }, n) : null),
+    h('a', { class: 'chip-btn bell', href: '#/inbox', 'aria-label': `Inbox, ${n} unread` }, icon('mail'), n ? h('span', { class: 'badge' }, n) : null),
     h('button', { class: 'chip-btn', onclick: () => { if (confirm(`Log out ${myName()}? You'll need your personal link to get back in.${QUEUE.length ? ` ${QUEUE.length} entries still sync in the background.` : ''}`)) logout(); } }, icon('user'), myName()));
 }
 
 const NAV = [
   ['dashboard', 'Dashboard', 'dash'], ['lowstock', 'Low stock', 'low'], ['home', 'Home', 'home'], ['vans', 'Vans', 'van'], ['stock', 'Stock', 'stock'],
   ['log', 'Log movement', 'log'], ['report', 'After-fair report', 'report'], ['alerts', 'Alerts', 'alert'],
-  ['restocks', 'Restocks', 'truck'], ['ontheway', 'On the way', 'truck'], ['garage', 'My garage', 'stock'], ['routes', 'Van routes', 'van'], ['fairs', 'Fairs', 'fairs'], ['history', 'History', 'history'], ['inbox', 'Inbox', 'bell'],
+  ['restocks', 'Restocks', 'truck'], ['ontheway', 'On the way', 'truck'], ['garage', 'My garage', 'stock'], ['routes', 'Van routes', 'van'], ['fairs', 'Fairs', 'fairs'], ['history', 'History', 'history'], ['inbox', 'Inbox', 'mail'],
   ['packing', 'Packing list', 'list'], ['admin', 'Admin', 'admin'],
 ];
 const ROLE_PAGES = {
@@ -2019,6 +2019,6 @@ function helpSheet() {
     h('ul', { class: 'helplist' },
       h('li', null, 'Your link is your login. Don’t forward it. Lost it? Ask Alix for a new one.'),
       h('li', null, 'Put the app on your home screen: it then opens like an app, also without signal.'),
-      h('li', null, 'The bell is your inbox: reports, orders and alerts.'),
+      h('li', null, 'The envelope is your inbox: reports, orders and alerts.'),
       h('li', null, 'Something wrong or unclear? Message Alix.')));
 }
