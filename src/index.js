@@ -139,6 +139,15 @@ async function route3(req, env, ctx, url, p, m, body, db) {
   }
   if (p === '/api/stockcheck' && m === 'POST') return json(await postStockCheck(db, body));
 
+  if (p === '/api/categories' && m === 'PUT') {
+    const list = (body.categories || []).map((c) => ({ id: String(c.id || '').slice(0, 40), name: String(c.name || '').trim().slice(0, 60) })).filter((c) => c.id && c.name);
+    if (!list.length) throw new Error('Keep at least one category');
+    const ids = new Set(list.map((c) => c.id));
+    const orphan = (await db.prepare('SELECT DISTINCT category FROM items WHERE archived = 0').all()).results.find((r) => !ids.has(r.category));
+    if (orphan) throw new Error('A removed category still has items: move them first');
+    await db.prepare("INSERT INTO settings (key, value) VALUES ('categories', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(list)).run();
+    return json({ ok: true });
+  }
   if (p === '/api/ordered' && m === 'POST') {
     if (!body.vanId || !body.itemId) throw new Error('Van and item are required');
     if (body.ordered === false) await db.prepare('DELETE FROM ordered WHERE van_id = ? AND item_id = ? AND lang = ?').bind(body.vanId, body.itemId, body.lang || '').run();
@@ -750,7 +759,7 @@ async function authPerson(env, req) {
 function permission(who, p, m, b) {
   const map = [
     [/^\/api\/movement$/, 'movement'], [/^\/api\/kit$/, 'kit'], [/^\/api\/report$/, 'report'], [/^\/api\/stockcheck$/, 'stockcheck'],
-    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
+    [/^\/api\/items\/auto$/, 'item_auto'], [/^\/api\/categories$/, 'items'], [/^\/api\/ordered$/, 'ordered'], [/^\/api\/items/, 'items'], [/^\/api\/people\/link$/, 'link'], [/^\/api\/people/, 'people'], [/^\/api\/settings$/, 'settings'],
     [/^\/api\/fairs/, 'fairs'], [/^\/api\/locations$/, 'locations'], [/^\/api\/export\//, 'export'], [/^\/api\/cron$/, 'cron'],
     [/^\/api\/alerts\/snooze$/, 'snooze'], [/^\/api\/odoo\/test$/, 'odoo_test'], [/^\/api\/restocks\//, 'restock'],
     [/^\/api\/shipments\/\d+\//, 'shipment_action'], [/^\/api\/shipments$/, 'shipment'], [/^\/api\/addresses/, 'addresses'],

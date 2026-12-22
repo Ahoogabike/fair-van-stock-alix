@@ -8,6 +8,15 @@ export const CATEGORIES = [
   { id: 'marketing', name: 'Marketing & Sales' },
   { id: 'tools', name: 'Stand Tools & Consumables' },
 ];
+export const DEFAULT_CATEGORIES = CATEGORIES.map((c) => ({ ...c }));
+// Categories can be renamed, added and reordered (settings key "categories"). Updated in place so every view follows.
+export function applyCategories(settings) {
+  let list = null;
+  try { list = JSON.parse(settings?.categories || 'null'); } catch { list = null; }
+  if (!Array.isArray(list) || !list.length) list = DEFAULT_CATEGORIES;
+  CATEGORIES.splice(0, CATEGORIES.length, ...list.filter((c) => c && c.id && c.name).map((c) => ({ id: String(c.id), name: String(c.name) })));
+}
+
 export const KIT_STATUS = [
   { id: 'packed', label: 'Packed' },
   { id: 'ordered', label: 'Ordered' },
@@ -243,6 +252,7 @@ export function kitStatus(state, vanId, itemId) {
 
 // Builds lookup indexes in place. Call after fetching state.
 export function indexState(state) {
+  applyCategories(state.settings);
   state.stockIndex = {};
   for (const r of state.stock || []) state.stockIndex[`${r.location_id}|${r.item_id}|${r.lang || ''}`] = r;
   state.kitIndex = {};

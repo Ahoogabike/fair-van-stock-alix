@@ -236,6 +236,7 @@ function h(tag, props, ...kids) {
   return e;
 }
 const ICONS = {
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
   help: '<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   van: '<path d="M2 7h12v9H2zM14 10h4l4 4v2h-8z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
@@ -1101,7 +1102,7 @@ function packingView() {
   const items = activeItems(S);
   const noMin = items.filter((i) => i.type === 'consumable' && i.tracked && i.min_default == null && !Object.values(i.min_overrides || {}).some((v) => v > 0));
   return h('div', null,
-    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Packing list'), h('button', { class: 'btn primary sm', onclick: () => itemSheet(null) }, '+ Add item')),
+    h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Packing list'), editCatsChip(), h('button', { class: 'btn primary sm', onclick: () => itemSheet(null) }, '+ Add item')),
     h('div', { class: 'card', style: 'margin-bottom:12px' },
       h('div', { class: 'small' }, h('strong', null, 'How to fill it: '), 'Default applies to every van. In a van column: a number overrides it, ', h('strong', null, '0'), ' = not needed in that van, ', h('strong', null, '✓'), ' = needed without minimum, empty = use the default. For kit the number is how many must be packed; for consumables it is the minimum per fair (per language for brochures, catalogues and magazines). Changes save as you leave the cell.'),
       noMin.length ? h('div', { class: 'warn' }, `No minimum yet, so no alerts or restocks: ${noMin.map((i) => i.name).join(', ')}`) : null),
@@ -1109,11 +1110,11 @@ function packingView() {
       h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', null, 'Type'), h('th', { class: 'num' }, 'Default'), vans.map((v) => h('th', { class: 'num van' }, v.name)), h('th', null, 'Contact'), h('th', null, 'Auto-order'))),
       h('tbody', null, CATEGORIES.map((c) => {
         const g = items.filter((i) => i.category === c.id);
-        return [h('tr', { class: 'grp' }, h('td', { colspan: vans.length + 5 }, h('div', { class: 'row' }, h('span', { class: 'grow' }, c.name),
+        return [h('tr', { class: 'grp' }, h('td', { colspan: vans.length + 5 }, h('div', { class: 'row' }, h('span', { class: 'grow' }, c.name, pencil(categoriesSheet, 'Edit categories')),
           h('button', { class: 'btn sm ghost', style: 'min-height:28px;text-transform:none;letter-spacing:0', onclick: () => { ui.adminCat = c.id; itemSheet(null); } }, '+ Add')))),
           g.map((it) => h('tr', null,
             h('td', { class: 'click', onclick: () => itemSheet(it), title: 'Edit everything about this item' },
-              h('div', { class: 'name' }, it.name, it.by_language ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'per language') : null),
+              h('div', { class: 'name namecell' }, it.name, it.by_language ? h('span', { class: 'pill' }, 'per language') : null, editItemBtn(it)),
               it.note ? h('div', { class: 'small muted', style: 'white-space:normal;max-width:340px' }, it.note) : null),
             h('td', null, it.tracked ? (it.type === 'kit' ? 'Kit' : `Consumable${it.unit !== 'pcs' ? ' · ' + it.unit : ''}`) : 'Not tracked'),
             it.tracked ? defCell(it) : h('td'),
@@ -1121,7 +1122,7 @@ function packingView() {
             h('td', null, it.contact),
             h('td', null, autoOrderSwitch(it))))];
       })))),
-    h('p', { class: 'small muted' }, 'Click an item name to edit its details, unit, weight, Odoo mapping or remove it.'));
+    h('p', { class: 'small muted' }, 'Tap the pencil next to an item to edit its type, category, unit, weight, Odoo product or remove it. The pencil next to a category renames, adds or reorders categories.'));
 }
 
 // ============================================================ low stock overview (Julia)
@@ -1196,7 +1197,7 @@ function stockView() {
     for (const it of g) {
       for (const lang of it.by_language ? LANGS : ['']) {
         rows.push(h('tr', null,
-          h('td', role() !== 'rep' ? { class: 'click', title: 'Edit item', onclick: () => itemSheet(it) } : null, it.name, lang ? [' ', h('span', { class: 'pill lang' }, lang)] : null, it.type === 'kit' ? [' ', h('span', { class: 'pill info' }, 'kit')] : null),
+          h('td', null, h('span', { class: 'namecell' }, it.name, lang ? h('span', { class: 'pill lang' }, lang) : null, it.type === 'kit' ? h('span', { class: 'pill info' }, 'kit') : null, editItemBtn(it))),
           cols.map((c) => (it.type === 'kit' && c.kind === 'van' ? kitCell(c, it) : stockCell(c, it, lang)))));
       }
     }
@@ -1205,7 +1206,7 @@ function stockView() {
     h('div', { class: 'row wrap' }, h('h1', { class: 'grow' }, 'Stock per location'),
       role() !== 'rep' ? h('button', { class: 'btn primary sm', onclick: () => { ui.adminCat = ui.stockCat; itemSheet(null); } }, '+ Add item') : null,
       exportButtons(['stock'])),
-    h('div', { class: 'chips', style: 'margin-bottom:12px' }, [['all', 'All'], ...CATEGORIES.map((c) => [c.id, c.name])].map(([id, n]) => h('button', { class: ui.stockCat === id ? 'on' : '', onclick: () => { ui.stockCat = id; render(); } }, n))),
+    h('div', { class: 'chips', style: 'margin-bottom:12px' }, [['all', 'All'], ...CATEGORIES.map((c) => [c.id, c.name])].map(([id, n]) => h('button', { class: ui.stockCat === id ? 'on' : '', onclick: () => { ui.stockCat = id; render(); } }, n)), editCatsChip()),
     h('div', { class: 'tablewrap' }, h('table', { class: 't' },
       h('thead', null, h('tr', null, h('th', null, 'Item'), cols.map((c) => h('th', { class: c.kind === 'van' ? 'van' : '' },
         c.name, h('br'), c.kind === 'holder' ? h('button', { class: 'btn sm', style: 'margin-top:4px;min-height:30px', onclick: () => stockCheckSheet(c.id) }, `Check · ${checkAge(c)}`) : h('span', { class: 'muted', style: 'text-transform:none' }, 'van'))))),
@@ -1463,7 +1464,7 @@ function adminItems() {
   const items = S.items.filter((i) => (ui.showArchived || !i.archived) && (ui.adminCat === 'all' || i.category === ui.adminCat));
   return h('div', null,
     h('div', { class: 'row wrap' },
-      h('div', { class: 'chips grow' }, [['all', 'All'], ...CATEGORIES.map((c) => [c.id, c.name])].map(([id, n]) => h('button', { class: ui.adminCat === id ? 'on' : '', onclick: () => { ui.adminCat = id; render(); } }, n))),
+      h('div', { class: 'chips grow' }, [['all', 'All'], ...CATEGORIES.map((c) => [c.id, c.name])].map(([id, n]) => h('button', { class: ui.adminCat === id ? 'on' : '', onclick: () => { ui.adminCat = id; render(); } }, n)), editCatsChip()),
       h('button', { class: 'btn primary sm', onclick: () => itemSheet(null) }, '+ Add item')),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ui.showArchived, onchange: (e) => { ui.showArchived = e.target.checked; render(); } }), 'Show removed items'),
     CATEGORIES.filter((c) => ui.adminCat === 'all' || c.id === ui.adminCat).map((c) => {
@@ -1471,13 +1472,13 @@ function adminItems() {
       return g.length ? [h('h2', null, c.name), h('div', { class: 'list' }, g.map((it) => h('div', { class: 'li tap', onclick: () => itemSheet(it) },
         h('div', { class: 'grow' }, h('div', { class: 'name' }, it.name, it.auto_order ? h('span', { class: 'pill y', style: 'margin-left:6px' }, 'Odoo restock') : null, it.archived ? h('span', { class: 'pill info', style: 'margin-left:6px' }, 'Removed') : null),
           h('div', { class: 'sub' }, [it.type === 'kit' ? 'Kit' : 'Consumable', it.by_language ? 'per language' : null, it.tracked ? minText(it) : 'not tracked', `${it.weight_kg || 0} kg/${it.unit === 'box' ? 'box' : 'pc'}`, `→ ${it.contact}`].filter(Boolean).join(' · '))),
-        h('span', { class: 'muted' }, '›'))))] : null;
+        editItemBtn(it))))] : null;
     }));
 }
 
 function itemSheet(it) {
   const isNew = !it;
-  const d = it ? { ...it, min_overrides: { ...it.min_overrides } } : { name: '', category: ui.adminCat === 'all' ? 'marketing' : ui.adminCat, type: 'consumable', contact: 'Julia', by_language: false, unit: 'pcs', box_size: null, min_default: null, min_overrides: {}, usage_per_fair: null, weight_kg: 0, tracked: true, note: '', archived: false, sort: S.items.length + 1 };
+  const d = it ? { ...it, min_overrides: { ...it.min_overrides } } : { name: '', category: CATEGORIES.some((c) => c.id === ui.adminCat) ? ui.adminCat : CATEGORIES.find((c) => c.id === 'marketing')?.id || CATEGORIES[0].id, type: 'consumable', contact: 'Julia', by_language: false, unit: 'pcs', box_size: null, min_default: null, min_overrides: {}, usage_per_fair: null, weight_kg: 0, tracked: true, note: '', archived: false, sort: S.items.length + 1 };
   const name = h('input', { class: 'in', value: d.name, placeholder: 'Item name' });
   const warn = h('div', { class: 'warn', style: 'display:none' }, MERCH_NOTE + ' Caps, t-shirts and sweaters are not fair material.');
   const checkMerch = () => (warn.style.display = isMerch(name.value) ? 'block' : 'none');
@@ -2159,3 +2160,34 @@ function orderedBox(vanId, it, lang, close) {
     h('div', { class: 'row', style: 'margin-top:8px' }, note,
       h('button', { class: 'btn sm primary', onclick: async () => { if (await setOrdered(vanId, it, lang, true, note.value.trim())) close(); } }, 'Mark as ordered')));
 }
+
+// ============================================================ editing helpers: pencil buttons and categories
+const canEditItems = () => role() === 'admin' || role() === 'ops';
+function pencil(onclick, label = 'Edit') {
+  if (!canEditItems()) return null;
+  return h('button', { class: 'pencil', 'aria-label': label, title: label, onclick: (e) => { e.stopPropagation(); onclick(); } }, icon('pencil'));
+}
+const editItemBtn = (it) => pencil(() => itemSheet(it), `Edit ${it.name}`);
+
+function categoriesSheet() {
+  let list = CATEGORIES.map((c) => ({ ...c }));
+  const used = (id) => S.items.filter((i) => i.category === id && !i.archived).length;
+  const box = h('div', { class: 'list' });
+  const draw = () => box.replaceChildren(...list.map((c, i) => h('div', { class: 'li' },
+    h('input', { class: 'in grow', value: c.name, 'aria-label': 'Category name', oninput: (e) => (c.name = e.target.value) }),
+    h('button', { class: 'btn sm ghost', disabled: i === 0, 'aria-label': 'Move up', onclick: () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; draw(); } }, '↑'),
+    h('button', { class: 'btn sm ghost', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: () => { [list[i + 1], list[i]] = [list[i], list[i + 1]]; draw(); } }, '↓'),
+    used(c.id) ? h('span', { class: 'small muted', style: 'width:70px;text-align:right' }, `${used(c.id)} items`)
+      : h('button', { class: 'btn sm ghost', style: 'width:70px', onclick: () => { list.splice(i, 1); draw(); } }, 'Delete'))));
+  draw();
+  const close = openSheet('Categories',
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'Rename, reorder or add the groups items are sorted in. A category can be deleted once no item uses it (move its items first). Kit or consumable is set per item, with the pencil.'),
+    box,
+    h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: () => { list.push({ id: 'cat-' + Math.random().toString(36).slice(2, 7), name: '' }); draw(); box.lastChild?.querySelector('input')?.focus(); } }, '+ Add category'),
+    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: async () => {
+      const clean = list.map((c) => ({ id: c.id, name: c.name.trim() })).filter((c) => c.name);
+      if (!clean.length) return toast('Keep at least one category', true);
+      if (await act(() => api('/api/categories', 'PUT', { categories: clean }), 'Categories saved')) close();
+    } }, 'Save categories'));
+}
+const editCatsChip = () => (canEditItems() ? h('button', { class: 'chipedit', onclick: categoriesSheet, title: 'Edit categories' }, icon('pencil'), 'Categories') : null);

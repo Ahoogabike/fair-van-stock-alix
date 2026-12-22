@@ -294,3 +294,11 @@ details.help { margin-top: 8px; }
 .switch input:checked + .track { background: var(--black); }
 .switch input:checked + .track::after { left: 19px; background: var(--yellow); }
 .switch input:focus-visible + .track { outline: 2px solid var(--yellow); outline-offset: 2px; }
+
+/* pencil edit buttons */
+.namecell { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: normal; }
+.pencil { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; border: 1px solid var(--grey-2); border-radius: 8px; background: var(--white); color: var(--black); cursor: pointer; padding: 0; }
+.pencil svg { width: 16px; height: 16px; }
+.pencil:hover, .pencil:focus-visible { background: var(--yellow); border-color: var(--yellow); }
+.chipedit { display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--grey-3); border-radius: 999px; background: transparent; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+.chipedit svg { width: 16px; height: 16px; }
