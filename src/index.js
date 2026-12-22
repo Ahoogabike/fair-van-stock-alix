@@ -591,7 +591,7 @@ function digestText(state, alerts) {
   for (const v of state.vans) {
     const f = nextFair(state, v.id, today);
     const n = alerts.filter((a) => a.vanId === v.id && a.kind !== 'conflict').length;
-    lines.push(f ? `• ${v.name}: ${f.name} on ${f.start_date} (in ${daysBetween(today, f.start_date)} days, ${f.languages.join('+')}). ${n ? `${n} thing${n > 1 ? 's' : ''} to sort out.` : 'All good.'}` : `• ${v.name}: no fair planned yet.`);
+    lines.push(f ? `• ${v.name}: ${f.name} on ${niceDate(f.start_date)} (in ${daysBetween(today, f.start_date)} days, ${f.languages.join('+')}). ${n ? `${n} thing${n > 1 ? 's' : ''} to sort out.` : 'All good.'}` : `• ${v.name}: no fair planned yet.`);
   }
   lines.push('', alerts.length ? `Still open (${alerts.length}):` : 'Nothing open. Nice!');
   for (const a of alerts.slice(0, 40)) lines.push(`• ${a.title}${a.who ? ` (${a.who})` : ''}`);
@@ -623,7 +623,7 @@ async function notifyReplacement(env, list, by) {
       const title = `${it?.name || r.itemId} is ${r.status} in ${van?.name || r.vanId}`;
       const text = [
         `Heads up: ${by || 'someone'} marked the ${it?.name || r.itemId} in ${van?.name} as ${r.status}.`,
-        f ? `The van's next fair is ${f.name} on ${f.start_date} (in ${daysBetween(todayISO(), f.start_date)} days), so it needs replacing before then.` : 'No fair is planned for this van yet, so there is a bit of time.',
+        f ? `The van's next fair is ${f.name} on ${niceDate(f.start_date)} (in ${daysBetween(todayISO(), f.start_date)} days), so it needs replacing before then.` : 'No fair is planned for this van yet, so there is a bit of time.',
         it?.contact ? `${it.contact} usually takes care of this one.` : null,
         it?.auto_order ? 'A BrainLog order is ready in the app: just confirm the delivery address under Restocks.' : null,
         r.note ? `Their note: "${r.note}"` : null,
@@ -685,8 +685,8 @@ async function syncRestocks(env, ctx) {
     const van = st.loc[f.vanId], fair = st.fair[f.fairId];
     const title = `Where should the ${van.name} top-up go?`;
     const text = [
-      `${van.name} is running low before ${fair ? `${fair.name} (${fair.start_date})` : 'its next fair'}, so the app has prepared a top-up from BrainLog:`,
-      ...f.lines.map((l) => `• ${l.qty} ${st.item[l.itemId]?.unit === 'box' ? 'box(es) ' : ''}${st.item[l.itemId]?.name}${l.lang ? ' ' + l.lang : ''}`),
+      `${van.name} is running low before ${fair ? `${fair.name} (${niceDate(fair.start_date)})` : 'its next fair'}, so the app has prepared a top-up from BrainLog:`,
+      ...f.lines.map((l) => `• ${niceQty(st.item[l.itemId], l.qty, l.lang)}`),
       '', 'Could you tell us where the van will be? Open Restocks in the app, confirm the delivery address and it goes straight to BrainLog. Takes a minute.',
     ].join('\n');
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, f.vanId).run();
@@ -755,7 +755,7 @@ async function restockAction(env, id, action, b, who) {
       eta: restock.needed_by, note: `${res.name} · deliver to ${[a.street, a.city].filter(Boolean).join(', ')}`, restockId: id, by });
     const todo = res.state !== 'draft';
     const title = todo ? `On its way: ${van.name} top-up (${res.name})` : `Draft in Odoo: ${res.name} for ${van.name}`;
-    const text = [todo ? `Good news: the top-up for ${van.name} is with BrainLog (${res.name}). They'll pack it around ${res.scheduled} so it arrives by ${restock.needed_by || 'asap'}.`
+    const text = [todo ? `Good news: the top-up for ${van.name} is with BrainLog (${res.name}). They'll pack it around ${niceDate(res.scheduled)} so it arrives by ${restock.needed_by ? niceDate(restock.needed_by) : 'as soon as possible'}.`
       : `The transfer ${res.name} for ${van.name} is still a draft in Odoo. Click Mark as To Do there to send it to BrainLog.`,
       '', `Delivery to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}`, `Address confirmed by ${by}, thanks!`,
       '', 'When it arrives, tap Arrived under On the way in the app.'].join('\n');
@@ -866,4 +866,23 @@ async function bookUsed(env, vanId, fairId, used, by) {
     console.error('used at fair', e);
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), 'Could not book used material in Odoo', e.message, vanId).run();
   }
+}
+
+// "Sat 16 Jan" (year added when it is not within the coming months)
+function niceDate(iso) {
+  if (!iso) return '';
+  const d = new Date(String(iso).slice(0, 10) + 'T12:00:00Z');
+  if (isNaN(d)) return iso;
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const far = Math.abs(d - Date.now()) > 300 * 86400000;
+  return `${days[d.getUTCDay()]} ${d.getUTCDate()} ${months[d.getUTCMonth()]}${far ? ' ' + d.getUTCFullYear() : ''}`;
+}
+// "6 boxes of DE brochures", "100 Tote bags"
+function niceQty(it, qty, lang) {
+  const name = it?.name || '';
+  if (it?.unit === 'box') {
+    const n = name.charAt(0).toLowerCase() + name.slice(1);
+    return `${qty} box${Number(qty) === 1 ? '' : 'es'} of ${lang ? lang + ' ' : ''}${n}`;
+  }
+  return `${qty} ${name}${lang ? ' (' + lang + ')' : ''}`;
 }
