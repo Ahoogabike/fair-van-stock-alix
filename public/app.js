@@ -1618,7 +1618,33 @@ function adminPeople() {
           if (confirm(`Make a new link for ${p.name}? Their old link stops working straight away, on every phone.`)) copyLink(p, true);
         } }, 'New link') : null),
       h('span', { class: 'muted' }, '›')))),
-    h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: () => personSheet(null) }, '+ Add person'));
+    h('div', { class: 'row wrap', style: 'margin-top:10px' },
+      h('button', { class: 'btn sm', onclick: () => personSheet(null) }, '+ Add person'),
+      h('button', { class: 'btn sm', onclick: pasteEmailsSheet }, 'Paste emails')));
+}
+
+// Paste "Name email" lines (from Outlook, a sheet, anywhere): matched to people by first name
+function pasteEmailsSheet() {
+  const box = h('textarea', { class: 'in', rows: 8, placeholder: 'Daniel Schaefer <daniel@ahooga.bike>\nJulia, julia@ahooga.bike\n…' });
+  const preview = h('div', { class: 'small', style: 'margin-top:8px' });
+  const parse = () => box.value.split('\n').map((line) => {
+    const email = (line.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0];
+    if (!email) return null;
+    const words = line.replace(email, ' ').toLowerCase().split(/[^a-zà-ÿ]+/).filter(Boolean);
+    const local = email.toLowerCase().split('@')[0].split(/[._-]/)[0];
+    const p = S.people.find((x) => { const f = x.name.toLowerCase().split(/\s+/)[0]; return words.includes(f) || local === f; });
+    return p ? { p, email } : { email };
+  }).filter(Boolean);
+  const draw = () => { const r = parse(); preview.replaceChildren(...r.map((x) => h('div', null, x.p ? `✓ ${x.p.name} → ${x.email}` : `✗ ${x.email}: no matching person`))); };
+  box.addEventListener('input', draw);
+  const close = openSheet('Paste emails',
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'One person per line, name and email in any format. Each line is matched to a person by first name.'),
+    box, preview,
+    h('button', { class: 'btn primary block', style: 'margin-top:14px', onclick: async () => {
+      const r = parse().filter((x) => x.p);
+      if (!r.length) return toast('No matching people found', true);
+      if (await act(async () => { for (const { p, email } of r) await api('/api/people', 'PUT', { id: p.id, email }); }, `${r.length} email${r.length > 1 ? 's' : ''} saved`)) close();
+    } }, 'Save emails'));
 }
 
 function personSheet(p) {

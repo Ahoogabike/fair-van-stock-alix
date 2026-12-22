@@ -1,6 +1,6 @@
 # Deploys to Cloudflare on every push to main. No Cloudflare GitHub app needed.
 # Repo secrets required: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
-# Optional repo secrets, copied to the Worker on each deploy: ADMIN_KEY, RESEND_API_KEY,
+# Optional repo secrets, copied to the Worker on each deploy: ADMIN_KEY, RESEND_API_KEY, MAIL_FROM,
 # ODOO_URL, ODOO_DB, ODOO_LOGIN, ODOO_API_KEY
 name: Deploy
 on:
@@ -86,12 +86,13 @@ jobs:
         env:
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
           ODOO_URL: ${{ secrets.ODOO_URL }}
           ODOO_DB: ${{ secrets.ODOO_DB }}
           ODOO_LOGIN: ${{ secrets.ODOO_LOGIN }}
           ODOO_API_KEY: ${{ secrets.ODOO_API_KEY }}
         run: |
-          jq -n 'env | with_entries(select(.key | IN("ADMIN_KEY","RESEND_API_KEY","ODOO_URL","ODOO_DB","ODOO_LOGIN","ODOO_API_KEY"))) | with_entries(select(.value != ""))' > /tmp/secrets.json
+          jq -n 'env | with_entries(select(.key | IN("ADMIN_KEY","RESEND_API_KEY","MAIL_FROM","ODOO_URL","ODOO_DB","ODOO_LOGIN","ODOO_API_KEY"))) | with_entries(select(.value != ""))' > /tmp/secrets.json
           if [ "$(jq 'length' /tmp/secrets.json)" -gt 0 ]; then
             npx wrangler secret bulk /tmp/secrets.json
           else

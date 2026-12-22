@@ -96,7 +96,7 @@ async function route3(req, env, ctx, url, p, m, body, db) {
     const r = await postReport(db, body);
     ctx.waitUntil(notify(env, 'report', r.title, r.text));
     const me = url.__person;
-    if (me?.email) ctx.waitUntil(sendEmail(env, [me.email], `[Fair vans] Your copy: ${r.title}`, r.text + '\n\nThis is a copy of the report you sent.'));
+    if (me?.email) ctx.waitUntil(sendEmail(env, [{ email: me.email, name: me.name }], `Your copy: ${r.title}`, `Thanks for sending the report! Here's your copy:\n\n${r.text}`));
     if (r.replace.length) ctx.waitUntil(notifyReplacement(env, r.replace, body.by));
     if (r.used.length) ctx.waitUntil(bookUsed(env, body.vanId, body.fairId, r.used, body.by));
     return json({ ok: true, id: r.id });
@@ -412,10 +412,12 @@ async function postReport(db, b) {
   }
   const title = `After-fair report: ${van?.name || vanId}${fair ? ' · ' + fair.name : ''} (${by || 'someone'})`;
   const text = [
-    shortList.length ? `Below minimum: ${shortList.join(', ')}` : 'All consumables at minimum or above.',
-    kitIssues.length ? `Kit flagged: ${kitIssues.join(', ')}` : null,
-    note ? `Note: ${note}` : null,
-  ].filter(Boolean).join('\n');
+    `${by || 'Someone'} sent the after-fair report for ${van?.name || vanId}${fair ? ` after ${fair.name}` : ''}.`,
+    '',
+    shortList.length ? `Running low (below the minimum for the next fair): ${shortList.join(', ')}.` : 'Good news: everything is still at its minimum.',
+    kitIssues.length ? `Kit to look at: ${kitIssues.join(', ')}.` : null,
+    note ? `Their note: "${note}"` : null,
+  ].filter((x) => x !== null).join('\n');
   stmts.push(db.prepare('INSERT INTO reports (at, van_id, fair_id, person, lines, kit, note) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind(clientTime(AT), vanId, fairId || null, by || null, JSON.stringify(lines), JSON.stringify(kit), note || null));
   stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'report', ?, ?, ?)").bind(now(), title, text, vanId));
@@ -510,22 +512,32 @@ function swapSep(line) {
 
 // ------------------------------------------------------------------ notifications & cron
 async function recipients(db) {
-  return (await db.prepare("SELECT email FROM people WHERE notify = 1 AND email IS NOT NULL AND email != ''").all()).results.map((r) => r.email);
+  return (await db.prepare("SELECT email, name FROM people WHERE notify = 1 AND email IS NOT NULL AND email != ''").all()).results;
 }
 
+// One email per person, with their first name, a friendly sign-off and a link to the app.
+// `to`: list of {email, name} or plain addresses; duplicates are dropped.
 async function sendEmail(env, to, subject, text) {
-  if (!env.RESEND_API_KEY || !env.MAIL_FROM || !to.length) return { sent: false };
-  const r = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from: env.MAIL_FROM, to, subject, text: text + (env.APP_URL ? `\n\nOpen the app: ${env.APP_URL}` : '') }),
-  });
-  if (!r.ok) console.error('email failed', r.status, await r.text());
-  return { sent: r.ok };
+  const seen = new Set();
+  const list = (to || []).map((x) => (typeof x === 'string' ? { email: x } : x)).filter((x) => x?.email && !seen.has(x.email.toLowerCase()) && seen.add(x.email.toLowerCase()));
+  if (!env.RESEND_API_KEY || !env.MAIL_FROM || !list.length) return { sent: false };
+  let ok = true;
+  for (const r of list) {
+    const first = (r.name || '').split(/\s+/)[0];
+    const body = [`Hi${first ? ' ' + first : ''},`, '', text, '', env.APP_URL ? `Open the app: ${env.APP_URL}` : null, '', 'Cheers,', 'Alix', '', '(Sent automatically by the Ahooga Fair vans app.)']
+      .filter((l) => l !== null).join('\n');
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: env.MAIL_FROM, to: [r.email], subject: `Fair vans · ${subject}`, text: body }),
+    });
+    if (!res.ok) { ok = false; console.error('email failed', res.status, await res.text()); }
+  }
+  return { sent: ok };
 }
 
 async function notify(env, kind, title, text) {
-  try { await sendEmail(env, await recipients(env.DB), `[Fair vans] ${title}`, text); } catch (e) { console.error(e); }
+  try { await sendEmail(env, await recipients(env.DB), title, text); } catch (e) { console.error(e); }
 }
 
 async function runCron(env, cron) {
@@ -551,7 +563,8 @@ async function runCron(env, cron) {
   for (const a of reminders) stmts.push(db.prepare('INSERT INTO alert_state (key, first_seen, notified) VALUES (?, ?, 1)').bind(a.key, now()));
   if (fresh.length) {
     const title = `${fresh.length} new alert${fresh.length > 1 ? 's' : ''}`;
-    const text = fresh.map((a) => `• ${a.title}\n  ${a.detail || ''}${a.who ? `\n  Contact: ${a.who}` : ''}`).join('\n');
+    const text = [`${fresh.length > 1 ? 'A few things need' : 'Something needs'} your attention:`, '',
+      ...fresh.map((a) => `• ${a.title}${a.detail ? `\n  ${a.detail}` : ''}${a.who ? `\n  Who: ${a.who}` : ''}`)].join('\n');
     stmts.push(db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'alert', ?, ?)").bind(now(), title, text));
     await notify(env, 'alert', title, text);
   }
@@ -566,7 +579,7 @@ async function runCron(env, cron) {
   if (weekly) {
     const text = digestText(state, alerts);
     await db.prepare("INSERT INTO notifications (at, kind, title, body) VALUES (?, 'digest', ?, ?)").bind(now(), 'Weekly digest', text).run();
-    await sendEmail(env, await recipients(db), `[Fair vans] Weekly digest ${todayISO()}`, text);
+    await sendEmail(env, await recipients(db), `Your week ahead (${todayISO()})`, text);
     digest = true;
   }
   return { ok: true, alerts: alerts.length, fresh: fresh.length, digest };
@@ -574,20 +587,22 @@ async function runCron(env, cron) {
 
 function digestText(state, alerts) {
   const today = todayISO();
-  const lines = ['NEXT FAIR PER VAN'];
+  const lines = ["Here's where the fair vans stand this week.", '', 'Next fair per van:'];
   for (const v of state.vans) {
     const f = nextFair(state, v.id, today);
     const n = alerts.filter((a) => a.vanId === v.id && a.kind !== 'conflict').length;
-    lines.push(f ? `• ${v.name}: ${f.name}, ${f.start_date} (in ${daysBetween(today, f.start_date)} days, ${f.languages.join('+')}) · ${n} open issue(s)` : `• ${v.name}: no fair planned`);
+    lines.push(f ? `• ${v.name}: ${f.name} on ${f.start_date} (in ${daysBetween(today, f.start_date)} days, ${f.languages.join('+')}). ${n ? `${n} thing${n > 1 ? 's' : ''} to sort out.` : 'All good.'}` : `• ${v.name}: no fair planned yet.`);
   }
-  lines.push('', `OPEN ALERTS (${alerts.length})`);
-  for (const a of alerts.slice(0, 40)) lines.push(`• [${a.severity}] ${a.title}${a.who ? ` → ${a.who}` : ''}`);
+  lines.push('', alerts.length ? `Still open (${alerts.length}):` : 'Nothing open. Nice!');
+  for (const a of alerts.slice(0, 40)) lines.push(`• ${a.title}${a.who ? ` (${a.who})` : ''}`);
   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
   const reps = state.reports.filter((r) => r.at >= weekAgo);
-  lines.push('', `AFTER-FAIR REPORTS THIS WEEK (${reps.length})`);
-  for (const r of reps) lines.push(`• ${state.loc[r.van_id]?.name} · ${state.fair[r.fair_id]?.name || ''} (${r.person})${r.note ? ': ' + r.note : ''}`);
+  if (reps.length) {
+    lines.push('', `After-fair reports this week (${reps.length}):`);
+    for (const r of reps) lines.push(`• ${state.loc[r.van_id]?.name}, ${state.fair[r.fair_id]?.name || ''} by ${r.person}${r.note ? `: "${r.note}"` : ''}`);
+  }
   const movs = state.movements.filter((m) => m.at >= weekAgo);
-  lines.push('', `Movements logged this week: ${movs.length}`);
+  lines.push('', `${movs.length} movement${movs.length === 1 ? '' : 's'} logged this week. Thanks everyone for keeping it up to date!`);
   return lines.join('\n');
 }
 
@@ -595,8 +610,7 @@ function digestText(state, alerts) {
 async function emailsFor(db, idsCsv) {
   const ids = String(idsCsv || 'julia').split(',').map((x) => x.trim()).filter(Boolean);
   if (!ids.length) return [];
-  const rows = (await db.prepare(`SELECT email FROM people WHERE id IN (${ids.map(() => '?').join(',')}) AND email IS NOT NULL AND email != ''`).bind(...ids).all()).results;
-  return rows.map((r) => r.email);
+  return (await db.prepare(`SELECT email, name FROM people WHERE id IN (${ids.map(() => '?').join(',')}) AND email IS NOT NULL AND email != ''`).bind(...ids).all()).results;
 }
 
 async function notifyReplacement(env, list, by) {
@@ -606,16 +620,16 @@ async function notifyReplacement(env, list, by) {
     for (const r of list) {
       const it = st.item[r.itemId], van = st.loc[r.vanId];
       const f = nextFair(st, r.vanId);
-      const title = `Replace: ${it?.name || r.itemId} is ${r.status} in ${van?.name || r.vanId}`;
+      const title = `${it?.name || r.itemId} is ${r.status} in ${van?.name || r.vanId}`;
       const text = [
-        `${it?.name || r.itemId} was marked ${r.status.toUpperCase()} in ${van?.name} by ${by || 'someone'}.`,
-        f ? `Next fair: ${f.name}, ${f.start_date} (in ${daysBetween(todayISO(), f.start_date)} days).` : 'No fair planned for this van.',
-        it?.contact ? `Responsible: ${it.contact}.` : null,
-        it?.auto_order ? 'An order from BrainLog is prepared in the app: confirm the delivery address under Restocks.' : null,
-        r.note ? `Note: ${r.note}` : null,
+        `Heads up: ${by || 'someone'} marked the ${it?.name || r.itemId} in ${van?.name} as ${r.status}.`,
+        f ? `The van's next fair is ${f.name} on ${f.start_date} (in ${daysBetween(todayISO(), f.start_date)} days), so it needs replacing before then.` : 'No fair is planned for this van yet, so there is a bit of time.',
+        it?.contact ? `${it.contact} usually takes care of this one.` : null,
+        it?.auto_order ? 'A BrainLog order is ready in the app: just confirm the delivery address under Restocks.' : null,
+        r.note ? `Their note: "${r.note}"` : null,
       ].filter(Boolean).join('\n');
       await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.vanId).run();
-      await sendEmail(env, await emailsFor(db, st.settings.replacement_notify), `[Fair vans] ${title}`, text);
+      await sendEmail(env, await emailsFor(db, st.settings.replacement_notify), title, text);
     }
   } catch (e) { console.error('replacement notify', e); }
 }
@@ -669,17 +683,17 @@ async function syncRestocks(env, ctx) {
   if (stmts.length) await db.batch(stmts);
   for (const f of fresh) {
     const van = st.loc[f.vanId], fair = st.fair[f.fairId];
-    const title = `Confirm delivery address: ${van.name} restock`;
+    const title = `Where should the ${van.name} top-up go?`;
     const text = [
-      `${van.name} needs a restock from BrainLog${fair ? ` for ${fair.name} (${fair.start_date})` : ''}:`,
+      `${van.name} is running low before ${fair ? `${fair.name} (${fair.start_date})` : 'its next fair'}, so the app has prepared a top-up from BrainLog:`,
       ...f.lines.map((l) => `• ${l.qty} ${st.item[l.itemId]?.unit === 'box' ? 'box(es) ' : ''}${st.item[l.itemId]?.name}${l.lang ? ' ' + l.lang : ''}`),
-      '', 'The Odoo transfer is created as soon as someone confirms where the van will be. Open the app: Restocks.',
+      '', 'Could you tell us where the van will be? Open Restocks in the app, confirm the delivery address and it goes straight to BrainLog. Takes a minute.',
     ].join('\n');
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, f.vanId).run();
     const cap = captainOf(st, fair);
     const repIds = [...st.people.filter((p) => p.van_id === f.vanId).map((p) => p.id), ...(cap ? [cap.id] : [])];
     const to = [...new Set([...(await emailsFor(db, [...repIds, ...String(st.settings.restock_notify || 'julia').split(',')].join(',')))])];
-    const send = sendEmail(env, to, `[Fair vans] ${title}`, text);
+    const send = sendEmail(env, to, title, text);
     if (ctx) ctx.waitUntil(send); else await send;
   }
   return { needs: needs.length, created: fresh.length };
@@ -740,10 +754,13 @@ async function restockAction(env, id, action, b, who) {
     await createShipment(db, { from: 'brainlog', to: r.van_id, lines: lines.map((l) => ({ itemId: l.itemId, lang: l.lang, qty: l.qty })),
       eta: restock.needed_by, note: `${res.name} · deliver to ${[a.street, a.city].filter(Boolean).join(', ')}`, restockId: id, by });
     const todo = res.state !== 'draft';
-    const title = `${todo ? 'Sent to BrainLog' : 'Draft in Odoo'}: ${res.name} for ${van.name}`;
-    const text = `${todo ? `Transfer ${res.name} (Send to fair van, BrainLog → ${van.name}) is marked To Do: BrainLog/Spacefill will pick it. Scheduled ${res.scheduled}.` : `Draft transfer ${res.name} created (BrainLog → ${van.name}). Click Mark as To Do in Odoo, a draft is not sent.`}\nDeliver to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}\nNeeded by: ${restock.needed_by || 'asap'}\nAddress confirmed by ${by}.`;
+    const title = todo ? `On its way: ${van.name} top-up (${res.name})` : `Draft in Odoo: ${res.name} for ${van.name}`;
+    const text = [todo ? `Good news: the top-up for ${van.name} is with BrainLog (${res.name}). They'll pack it around ${res.scheduled} so it arrives by ${restock.needed_by || 'asap'}.`
+      : `The transfer ${res.name} for ${van.name} is still a draft in Odoo. Click Mark as To Do there to send it to BrainLog.`,
+      '', `Delivery to: ${[a.name, a.street, `${a.zip} ${a.city}`, a.country].filter(Boolean).join(', ')}`, `Address confirmed by ${by}, thanks!`,
+      '', 'When it arrives, tap Arrived under On the way in the app.'].join('\n');
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, r.van_id).run();
-    await sendEmail(env, await emailsFor(db, st.settings.restock_notify), `[Fair vans] ${title}`, text);
+    await sendEmail(env, await emailsFor(db, st.settings.restock_notify), title, text);
     return { ok: true, odoo: res };
   } catch (e) {
     await db.prepare("UPDATE restocks SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(e.message, now(), id).run();
@@ -841,9 +858,10 @@ async function bookUsed(env, vanId, fairId, used, by) {
     const res = await bookUsedAtFair(env, { van, fair, lines, settings: st.settings, by });
     if (res.skipped) return;
     const title = `Used at ${fair?.name || 'fair'}: ${res.name} ${res.done ? 'booked out of' : 'waiting to validate for'} ${van.name}`;
-    const text = `${lines.map((l) => '• ' + l.label).join('\n')}\n${res.done ? 'Booked out of the van location in Odoo.' : 'Created in Odoo as To Do: please validate it there.'}`;
+    const text = [`Here's what was used or given away at ${fair?.name || 'the fair'}:`, ...lines.map((l) => '• ' + l.label), '',
+      res.done ? 'It has been booked out of the van in Odoo, nothing else to do.' : 'It is in Odoo as To Do: could you validate it there?'].join('\n');
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), title, text, vanId).run();
-    if (!res.done) await sendEmail(env, await emailsFor(db, st.settings.restock_notify), `[Fair vans] ${title}`, text);
+    if (!res.done) await sendEmail(env, await emailsFor(db, st.settings.restock_notify), title, text);
   } catch (e) {
     console.error('used at fair', e);
     await db.prepare("INSERT INTO notifications (at, kind, title, body, van_id) VALUES (?, 'alert', ?, ?, ?)").bind(now(), 'Could not book used material in Odoo', e.message, vanId).run();

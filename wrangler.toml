@@ -16,9 +16,9 @@ database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 crons = ["0 * * * *", "0 7 * * 1"]
 
 [vars]
-APP_URL = ""
-MAIL_FROM = ""
-# Secrets (set with `npx wrangler secret put NAME`, never commit them):
+APP_URL = "https://ahooga-fair-vans.ahoogahouse-1050-be.workers.dev"
+# Secrets: add them in GitHub (Settings → Secrets and variables → Actions); the deploy copies them to the Worker:
 #   ADMIN_KEY       long random text; first login: https://<app>/?k=<ADMIN_KEY>
 #   ODOO_URL, ODOO_DB, ODOO_LOGIN, ODOO_API_KEY  Odoo restocks
 #   RESEND_API_KEY  optional, enables email notifications
+#   MAIL_FROM       sender, e.g. Alix from Ahooga <alix@ahooga.bike> (domain verified in Resend)
